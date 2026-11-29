@@ -3378,7 +3378,7 @@
             box-shadow: none !important;
         }
         #stat-strip {
-            gap: 28px !important;
+            gap: 12px !important;
         }
 
         /* Hub and profile: fewer decorative surfaces, stronger typography. */
@@ -3851,17 +3851,18 @@
                         <!-- Stat Overview Strip & List Toolbar -->
                         <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
                             <!-- Metricas Rápidas Estilo Last.fm -->
-                            <div id="stat-strip" class="d-flex align-items-baseline gap-4 flex-wrap">
-                                <div class="me-3" title="Total de scrobblings reales registrados">
+                            <div id="stat-strip" class="d-flex align-items-baseline flex-wrap">
+                                <div title="Total de scrobblings reales registrados">
                                     <span class="text-secondary text-uppercase fw-bold d-block" style="font-size: 0.68rem; letter-spacing: 0.08em; margin-bottom: 2px;">SCROBBLINGS</span>
                                     <span class="text-white fw-bolder fs-3" id="strip-playcount">70,050</span>
                                 </div>
-                                <div id="strip-hours-wrapper" class="me-3" style="cursor: help;" title="Pasa el mouse para ver los minutos en total">
+                                <div id="strip-hours-wrapper" title="Haz clic en el tiempo total para alternar entre horas y minutos">
                                     <span class="text-secondary text-uppercase fw-bold d-block" style="font-size: 0.68rem; letter-spacing: 0.08em; margin-bottom: 2px;">TIEMPO TOTAL</span>
-                                    <span class="text-white fw-bolder fs-3"><span id="strip-hours">3,538</span> <small class="text-secondary" style="font-size: 0.85rem;">h</small></span>
+                                    <button type="button" id="strip-time-toggle" class="btn p-0 border-0 bg-transparent text-white fw-bolder fs-3" aria-label="Tiempo total: 3.538 horas. Haz clic para ver minutos" aria-pressed="false">
+                                        <span id="strip-hours">3,538</span> <small id="strip-hours-unit" class="text-secondary" style="font-size: 0.85rem;">h</small>
+                                    </button>
                                 </div>
-                                <span class="d-none" id="strip-hours-dot"></span>
-                                <div class="d-none d-sm-block me-3" title="Total de artistas únicos reales">
+                                <div class="d-none d-sm-block" title="Total de artistas únicos reales">
                                     <span class="text-secondary text-uppercase fw-bold d-block" style="font-size: 0.68rem; letter-spacing: 0.08em; margin-bottom: 2px;">ARTISTAS</span>
                                     <span class="text-white fw-bolder fs-3" id="strip-artists">1,676</span>
                                 </div>

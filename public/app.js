@@ -1275,10 +1275,35 @@ const curatorBtnSpotify = document.getElementById('curator-btn-spotify');
 const statStrip = document.getElementById('stat-strip');
 const stripPlaycount = document.getElementById('strip-playcount');
 const stripHoursWrapper = document.getElementById('strip-hours-wrapper');
-const stripHoursDot = document.getElementById('strip-hours-dot');
+const stripTimeToggle = document.getElementById('strip-time-toggle');
 const stripHours = document.getElementById('strip-hours');
+const stripHoursUnit = document.getElementById('strip-hours-unit');
 const stripArtists = document.getElementById('strip-artists');
 const stripAlbums = document.getElementById('strip-albums');
+let stripTimeInMinutes = false;
+let stripHoursValue = 0;
+let stripMinutesValue = 0;
+
+function renderStripTimeValue() {
+    if (!stripHours || !stripHoursUnit || !stripTimeToggle) return;
+
+    const displayedValue = stripTimeInMinutes ? stripMinutesValue : stripHoursValue;
+    const displayedUnit = stripTimeInMinutes ? 'minutos' : 'horas';
+    stripHours.textContent = displayedValue.toLocaleString('es-ES');
+    stripHoursUnit.textContent = stripTimeInMinutes ? 'min' : 'h';
+    stripTimeToggle.setAttribute('aria-pressed', String(stripTimeInMinutes));
+    stripTimeToggle.setAttribute(
+        'aria-label',
+        `Tiempo total: ${displayedValue.toLocaleString('es-ES')} ${displayedUnit}. Haz clic para ver ${stripTimeInMinutes ? 'horas' : 'minutos'}`
+    );
+}
+
+if (stripTimeToggle) {
+    stripTimeToggle.addEventListener('click', () => {
+        stripTimeInMinutes = !stripTimeInMinutes;
+        renderStripTimeValue();
+    });
+}
 
 // PWA Update DOM
 const updateToast = document.getElementById('update-toast');
@@ -3238,17 +3263,16 @@ function updateStatStrip() {
         const minutesExact = Math.round(hoursFloat * 60);
         const artistsExact = Math.round(artists || 0);
         const albumsExact = Math.round(albums || 0);
+        stripHoursValue = hoursExact;
+        stripMinutesValue = minutesExact;
 
         if (stripPlaycount) {
             stripPlaycount.textContent = playsExact.toLocaleString('es-ES');
             stripPlaycount.title = `${playsExact.toLocaleString('es-ES')} scrobblings reales registrados${periodDesc ? ' (' + periodDesc + ')' : ''}`;
         }
-        if (stripHours) {
-            stripHours.textContent = hoursExact.toLocaleString('es-ES');
-        }
+        renderStripTimeValue();
         if (stripHoursWrapper) {
             stripHoursWrapper.title = `${minutesExact.toLocaleString('es-ES')} minutos en total (${hoursFloat.toFixed(1)} horas)`;
-            stripHoursWrapper.style.cursor = 'help';
         }
         if (stripArtists) {
             stripArtists.textContent = artistsExact.toLocaleString('es-ES');
@@ -3262,12 +3286,10 @@ function updateStatStrip() {
 
     if (currentSource === 'lastfm') {
         if (stripHoursWrapper) stripHoursWrapper.classList.add('d-none');
-        if (stripHoursDot) stripHoursDot.classList.add('d-none');
         return;
     }
 
     if (stripHoursWrapper) stripHoursWrapper.classList.remove('d-none');
-    if (stripHoursDot) stripHoursDot.classList.remove('d-none');
 
     const activeDb = (currentSource === 'unified') ? (unifiedDb || spotifyDb) : spotifyDb;
 
