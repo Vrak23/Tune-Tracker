@@ -72,6 +72,12 @@ Plataforma analítica e interactiva para visualizar, profundizar y descubrir est
 4. **Abrir en el navegador**:
    Visita `http://localhost:3000`
 
+### Inicio de sesión con Last.fm
+
+El botón de Last.fm usa OAuth y requiere el secreto compartido de la aplicación Last.fm, configurado solo en el servidor como `LASTFM_SHARED_SECRET`. No lo guardes en el frontend ni en el repositorio. En despliegue, configura también `APP_BASE_URL` con el origen público de la app; para desarrollo local, usa `http://localhost:3000`.
+
+Configura la URL de callback de la aplicación Last.fm como `https://tunetracker.app/api/lastfm/callback` en producción. La cuenta de Last.fm con permisos de dueño se puede cambiar mediante `LASTFM_OWNER_USER` en el entorno del servidor.
+
 ---
 
 ## 📄 Licencia

@@ -58,6 +58,7 @@ let monthsFilterContainer = null;
 let monthsPillList = null;
 
 let isDemoSession = false;
+let isVerifiedLastFmOwner = false;
 
 function isDemoMode() {
     return isDemoSession || sessionStorage.getItem('tunetracker_demo_session') === 'true';
@@ -66,17 +67,7 @@ window.isDemoMode = isDemoMode;
 
 function isAppOwner() {
     if (isDemoMode()) return false;
-    if (localStorage.getItem('tunetracker_owner_mode') === 'true') return true;
-    const lastUser = (localStorage.getItem('lastfm_user') || '').trim().toLowerCase();
-    if (lastUser === 'vrak_23' || lastUser === 'vrak23') return true;
-    if (typeof userProfileData !== 'undefined' && userProfileData) {
-        const uid = (userProfileData.id || '').toLowerCase();
-        const dname = (userProfileData.display_name || '').toLowerCase();
-        if (uid.includes('vrak') || uid.includes('rodrigo') || dname.includes('vrak') || dname.includes('rodrigo')) {
-            return true;
-        }
-    }
-    return false;
+    return isVerifiedLastFmOwner;
 }
 window.isAppOwner = isAppOwner;
 
@@ -236,7 +227,7 @@ function buildDemoDatabase() {
 }
 window.buildDemoDatabase = buildDemoDatabase;
 
-// Acceso secreto al Modo Dueño tocando 5 veces el logo de Tune Tracker
+// Acceso al Modo Dueño disponible solo para la cuenta Last.fm verificada
 let secretLogoTapCount = 0;
 let secretLogoTapTimer = null;
 function handleSecretLogoTap(e) {
@@ -255,27 +246,12 @@ function handleSecretLogoTap(e) {
 window.handleSecretLogoTap = handleSecretLogoTap;
 
 function promptOwnerUnlock() {
-    if (isAppOwner()) {
-        const toggle = confirm('Actualmente tienes activo el Modo Dueño (Admin).\n¿Deseas cambiar a Modo Amigo/Invitado para probar la vista restringida?');
-        if (toggle) {
-            localStorage.removeItem('tunetracker_owner_mode');
-            localStorage.removeItem('lastfm_user');
-            localStorage.removeItem('lastfm_key');
-            location.reload();
-        }
+    if (!isAppOwner()) {
+        alert('Para acceder al Modo Dueño, inicia sesión con la cuenta de Last.fm autorizada.');
         return;
     }
-    const pin = prompt('Introduce la clave de acceso de Dueño para desbloquear Era Tidal y el Panel Admin:');
-    if (pin && (pin.trim().toLowerCase() === 'vrak23' || pin.trim().toLowerCase() === 'vrak_23' || pin.trim() === '2323' || pin.trim().toLowerCase() === 'admin')) {
-        isDemoSession = false;
-        sessionStorage.removeItem('tunetracker_demo_session');
-        localStorage.setItem('tunetracker_owner_mode', 'true');
-        localStorage.setItem('lastfm_user', DEFAULT_LASTFM_USER);
-        localStorage.setItem('lastfm_key', DEFAULT_LASTFM_KEY);
-        alert('¡Modo Dueño activado con éxito! Se han habilitado la Era Tidal, el Panel de Solicitudes y los ajustes de streams.');
-        location.reload();
-    } else if (pin !== null) {
-        alert('Clave incorrecta. Permaneces en Modo Invitado.');
+    if (confirm('El Modo Dueño está activo.\n¿Deseas cerrar sesión?')) {
+        handleLogout();
     }
 }
 window.promptOwnerUnlock = promptOwnerUnlock;
@@ -1102,10 +1078,6 @@ function getLastFmCredentials() {
     if (storedUser && storedUser.trim()) {
         return { user: storedUser.trim(), key: (storedKey && storedKey.trim()) ? storedKey.trim() : DEFAULT_LASTFM_KEY };
     }
-    // Solo si el navegador tiene activado el Modo Dueño sin haber ingresado usuario manual:
-    if (localStorage.getItem('tunetracker_owner_mode') === 'true') {
-        return { user: DEFAULT_LASTFM_USER, key: DEFAULT_LASTFM_KEY };
-    }
     // Para amigos/invitados que no han conectado Last.fm:
     return { user: null, key: null };
 }
@@ -1626,12 +1598,48 @@ document.addEventListener('DOMContentLoaded', async () => {
     updateCloudUI('active');
 
     const authLoadingView = document.getElementById('auth-loading-view');
+    const callbackUrl = new URL(window.location.href);
+    const lastFmLoginComplete = callbackUrl.searchParams.get('lastfm_login') === '1';
+    const lastFmAuthError = callbackUrl.searchParams.get('lastfm_error');
+    callbackUrl.searchParams.delete('lastfm_login');
+    callbackUrl.searchParams.delete('lastfm_error');
+    if (lastFmLoginComplete || lastFmAuthError) {
+        window.history.replaceState({}, '', `${callbackUrl.pathname}${callbackUrl.search}${callbackUrl.hash}`);
+    }
+
+    if (lastFmLoginComplete) {
+        localStorage.removeItem('spoti_logged_out');
+    }
+
+    let verifiedLastFmUser = null;
+    let verifiedLastFmOwner = false;
+    try {
+        const sessionResponse = await fetch('/api/lastfm/session', { cache: 'no-store' });
+        if (!sessionResponse.ok) throw new Error(`Last.fm session check returned HTTP ${sessionResponse.status}`);
+        const sessionData = await sessionResponse.json();
+        if (typeof sessionData.user === 'string' && sessionData.user.trim()) {
+            verifiedLastFmUser = sessionData.user.trim();
+            verifiedLastFmOwner = sessionData.isOwner === true;
+        }
+    } catch (error) {
+        console.error('No se pudo verificar la sesión de Last.fm:', error);
+    }
+
     const isLoggedOut = localStorage.getItem('spoti_logged_out') === 'true';
+    if (verifiedLastFmUser && (!isLoggedOut || lastFmLoginComplete)) {
+        isVerifiedLastFmOwner = verifiedLastFmOwner;
+        localStorage.setItem('lastfm_user', verifiedLastFmUser);
+        localStorage.setItem('lastfm_key', DEFAULT_LASTFM_KEY);
+        setCurrentAuthUser({
+            username: verifiedLastFmUser,
+            lastfmUser: verifiedLastFmUser,
+            authProvider: 'lastfm',
+            loggedInAt: new Date().toISOString()
+        });
+    }
 
     const hasAuthAccount = !!getCurrentAuthUser();
-    const hasLastFm = !!(localStorage.getItem('lastfm_user') && localStorage.getItem('lastfm_user').trim());
-    const hasOwner = localStorage.getItem('tunetracker_owner_mode') === 'true';
-    const isAuthenticated = !isLoggedOut && (hasAuthAccount || hasLastFm || hasOwner);
+    const isAuthenticated = !isLoggedOut && hasAuthAccount;
 
     if (authLoadingView) authLoadingView.classList.add('d-none');
 
@@ -1641,6 +1649,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         showDashboard();
     } else {
         showLogin();
+        if (lastFmAuthError) {
+            const errorMessages = {
+                authorization: 'No se pudo autorizar la cuenta de Last.fm. Inténtalo de nuevo.',
+                configuration: 'El inicio de sesión con Last.fm aún no está configurado en el servidor.',
+                verification: 'Last.fm no pudo verificar la autorización. Inténtalo de nuevo.'
+            };
+            const loginError = document.getElementById('login-auth-error');
+            if (loginError) {
+                loginError.textContent = errorMessages[lastFmAuthError] || 'No se pudo iniciar sesión con Last.fm.';
+                loginError.classList.remove('d-none');
+            }
+        }
     }
 });
 
@@ -1695,7 +1715,7 @@ function setupEventListeners() {
     if (tabAuthRegister) tabAuthRegister.addEventListener('click', () => switchAuthMode('register'));
     if (btnLoginWithLastFm) {
         btnLoginWithLastFm.addEventListener('click', () => {
-            window.location.assign('https://www.last.fm/login');
+            window.location.assign('/api/lastfm/login');
         });
     }
 
@@ -3514,6 +3534,13 @@ async function forceAppUpdate() {
 }
 
 function handleLogout() {
+    isVerifiedLastFmOwner = false;
+    fetch('/api/lastfm/session', { method: 'DELETE', keepalive: true })
+        .then(response => {
+            if (!response.ok) console.error(`Last.fm logout returned HTTP ${response.status}`);
+        })
+        .catch(error => console.error('No se pudo cerrar la sesión de Last.fm:', error));
+
     localStorage.removeItem('spotify_access_token');
     localStorage.removeItem('spotify_refresh_token');
     localStorage.removeItem('spotify_token_expires_at');
@@ -6230,6 +6257,11 @@ async function handleSaveLastFm() {
 }
 
 function handleDisconnectLastFm() {
+    if (getCurrentAuthUser()?.authProvider === 'lastfm') {
+        handleLogout();
+        return;
+    }
+
     localStorage.removeItem('lastfm_user');
     localStorage.removeItem('lastfm_key');
     if (statStrip) statStrip.classList.add('d-none');

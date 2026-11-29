@@ -1,7 +1,149 @@
 const express = require('express');
 const querystring = require('querystring');
+const crypto = require('crypto');
 
 const app = express();
+const LASTFM_API_KEY = process.env.LASTFM_API_KEY || '82a251af624ca33e3d59215313af74c2';
+const LASTFM_SHARED_SECRET = process.env.LASTFM_SHARED_SECRET;
+const LASTFM_OWNER_USER = (process.env.LASTFM_OWNER_USER || 'Vrak_23').toLowerCase();
+const LASTFM_SESSION_COOKIE = 'tunetracker_lastfm_session';
+const LASTFM_STATE_COOKIE = 'tunetracker_lastfm_state';
+const LASTFM_SESSION_MAX_AGE = 7 * 24 * 60 * 60;
+
+function getCookie(req, name) {
+    const cookieHeader = req.headers.cookie || '';
+    const cookie = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith(`${name}=`));
+    return cookie ? cookie.slice(name.length + 1) : null;
+}
+
+function makeCookie(req, name, value, maxAge, path = '/api/lastfm') {
+    const forwardedProto = req.headers['x-forwarded-proto'];
+    const isHttps = (forwardedProto || req.protocol).split(',')[0].trim() === 'https';
+    return `${name}=${encodeURIComponent(value)}; HttpOnly; SameSite=Lax; Path=${path}; Max-Age=${maxAge}${isHttps ? '; Secure' : ''}`;
+}
+
+function signLastFmSession(username) {
+    const payload = Buffer.from(JSON.stringify({
+        username,
+        expiresAt: Date.now() + LASTFM_SESSION_MAX_AGE * 1000
+    })).toString('base64url');
+    const signature = crypto.createHmac('sha256', LASTFM_SHARED_SECRET).update(payload).digest('base64url');
+    return `${payload}.${signature}`;
+}
+
+function readLastFmSession(req) {
+    if (!LASTFM_SHARED_SECRET) return null;
+
+    const token = getCookie(req, LASTFM_SESSION_COOKIE);
+    if (!token) return null;
+    const [payload, signature, extra] = token.split('.');
+    if (!payload || !signature || extra) return null;
+
+    const expected = crypto.createHmac('sha256', LASTFM_SHARED_SECRET).update(payload).digest();
+    let received;
+    try {
+        received = Buffer.from(signature, 'base64url');
+    } catch (error) {
+        return null;
+    }
+    if (received.length !== expected.length || !crypto.timingSafeEqual(received, expected)) return null;
+
+    try {
+        const session = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+        if (typeof session.username !== 'string' || !session.username || session.expiresAt <= Date.now()) return null;
+        return session;
+    } catch (error) {
+        return null;
+    }
+}
+
+function clearLastFmStateCookie(req, res, extraCookies = []) {
+    res.setHeader('Set-Cookie', [
+        makeCookie(req, LASTFM_STATE_COOKIE, '', 0),
+        ...extraCookies
+    ]);
+}
+
+function redirectLastFmError(res, error) {
+    res.redirect(303, `/?lastfm_error=${encodeURIComponent(error)}`);
+}
+
+app.get('/api/lastfm/login', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!LASTFM_SHARED_SECRET) {
+        return redirectLastFmError(res, 'configuration');
+    }
+
+    const state = crypto.randomBytes(32).toString('hex');
+    const callbackUrl = new URL('/api/lastfm/callback', process.env.APP_BASE_URL || 'https://tunetracker.app');
+    callbackUrl.searchParams.set('state', state);
+
+    const authUrl = new URL('https://www.last.fm/api/auth/');
+    authUrl.searchParams.set('api_key', LASTFM_API_KEY);
+    authUrl.searchParams.set('cb', callbackUrl.toString());
+
+    res.setHeader('Set-Cookie', makeCookie(req, LASTFM_STATE_COOKIE, state, 10 * 60));
+    res.redirect(302, authUrl.toString());
+});
+
+app.get('/api/lastfm/callback', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const expectedState = getCookie(req, LASTFM_STATE_COOKIE);
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
+    if (!LASTFM_SHARED_SECRET || !state || !expectedState || state !== expectedState || !token) {
+        clearLastFmStateCookie(req, res);
+        return redirectLastFmError(res, 'authorization');
+    }
+
+    const params = {
+        api_key: LASTFM_API_KEY,
+        method: 'auth.getSession',
+        token
+    };
+    const apiSignature = crypto.createHash('md5')
+        .update(`${Object.keys(params).sort().map(key => `${key}${params[key]}`).join('')}${LASTFM_SHARED_SECRET}`)
+        .digest('hex');
+    const sessionUrl = new URL('https://ws.audioscrobbler.com/2.0/');
+    for (const [key, value] of Object.entries({ ...params, api_sig: apiSignature, format: 'json' })) {
+        sessionUrl.searchParams.set(key, value);
+    }
+
+    try {
+        const sessionResponse = await fetch(sessionUrl);
+        if (!sessionResponse.ok) throw new Error(`Last.fm returned HTTP ${sessionResponse.status}`);
+        const sessionData = await sessionResponse.json();
+        const username = sessionData?.session?.name;
+        if (sessionData?.error || typeof username !== 'string' || !username.trim()) {
+            clearLastFmStateCookie(req, res);
+            return redirectLastFmError(res, 'authorization');
+        }
+
+        const sessionCookie = makeCookie(req, LASTFM_SESSION_COOKIE, signLastFmSession(username.trim()), LASTFM_SESSION_MAX_AGE);
+        clearLastFmStateCookie(req, res, [sessionCookie]);
+        res.redirect(303, '/?lastfm_login=1');
+    } catch (error) {
+        console.error('Error verificando autenticación de Last.fm:', error.message);
+        clearLastFmStateCookie(req, res);
+        redirectLastFmError(res, 'verification');
+    }
+});
+
+app.get('/api/lastfm/session', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = readLastFmSession(req);
+    res.json({
+        user: session?.username || null,
+        isOwner: session?.username.toLowerCase() === LASTFM_OWNER_USER
+    });
+});
+
+app.delete('/api/lastfm/session', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Set-Cookie', makeCookie(req, LASTFM_SESSION_COOKIE, '', 0));
+    res.status(204).end();
+});
 
 app.get('/callback', (req, res) => {
     res.redirect('/?' + querystring.stringify(req.query));
