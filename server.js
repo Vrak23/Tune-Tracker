@@ -1,3 +1,4 @@
+require('dotenv').config({ quiet: true });
 const express = require('express');
 const path = require('path');
 const apiApp = require('./api/index');

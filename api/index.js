@@ -64,6 +64,17 @@ function clearLastFmStateCookie(req, res, extraCookies = []) {
     ]);
 }
 
+function resolveAppBaseUrl(req) {
+    if (process.env.APP_BASE_URL) return process.env.APP_BASE_URL;
+    const host = req.headers.host;
+    if (host) {
+        const forwardedProto = req.headers['x-forwarded-proto'];
+        const proto = (forwardedProto || req.protocol || 'http').split(',')[0].trim();
+        return `${proto}://${host}`;
+    }
+    return 'https://tunetracker.app';
+}
+
 function redirectLastFmError(res, error) {
     res.redirect(303, `/?lastfm_error=${encodeURIComponent(error)}`);
 }
@@ -75,7 +86,7 @@ app.get('/api/lastfm/login', (req, res) => {
     }
 
     const state = crypto.randomBytes(32).toString('hex');
-    const callbackUrl = new URL('/api/lastfm/callback', process.env.APP_BASE_URL || 'https://tunetracker.app');
+    const callbackUrl = new URL('/api/lastfm/callback', resolveAppBaseUrl(req));
     callbackUrl.searchParams.set('state', state);
 
     const authUrl = new URL('https://www.last.fm/api/auth/');

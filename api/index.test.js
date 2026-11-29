@@ -129,3 +129,21 @@ test('Last.fm OAuth requires state and issues a signed, revocable session', asyn
         global.fetch = originalFetch;
     }
 });
+
+test('Last.fm OAuth derives callback origin from Host header when APP_BASE_URL is unset', async () => {
+    const previousBaseUrl = process.env.APP_BASE_URL;
+    delete process.env.APP_BASE_URL;
+    try {
+        const login = await request('/api/lastfm/login', 'GET', {
+            host: 'localhost:3000',
+            'x-forwarded-proto': 'http'
+        });
+        assert.equal(login.status, 302);
+        const authUrl = new URL(login.headers.location);
+        const callbackUrl = new URL(authUrl.searchParams.get('cb'));
+        assert.equal(callbackUrl.origin, 'http://localhost:3000');
+        assert.equal(callbackUrl.pathname, '/api/lastfm/callback');
+    } finally {
+        process.env.APP_BASE_URL = previousBaseUrl;
+    }
+});

@@ -1679,7 +1679,6 @@ function setupEventListeners() {
 
     const registerUsernameInput = document.getElementById('register-username-input');
     const registerPasswordInput = document.getElementById('register-password-input');
-    const registerLastFmInput = document.getElementById('register-lastfm-input');
     const registerAuthError = document.getElementById('register-auth-error');
     const btnRegisterSubmit = document.getElementById('btn-register-submit');
     const btnLoginWithLastFm = document.getElementById('btn-login-with-lastfm');
@@ -1782,17 +1781,12 @@ function setupEventListeners() {
                 localStorage.removeItem('spoti_logged_out');
                 setCurrentAuthUser({
                     username: account.username || rawUsername,
-                    lastfmUser: account.lastfmUser || null,
+                    lastfmUser: null,
                     loggedInAt: new Date().toISOString()
                 });
 
-                if (account.lastfmUser) {
-                    localStorage.setItem('lastfm_user', account.lastfmUser);
-                    localStorage.setItem('lastfm_key', DEFAULT_LASTFM_KEY);
-                } else {
-                    localStorage.removeItem('lastfm_user');
-                    localStorage.removeItem('lastfm_key');
-                }
+                localStorage.removeItem('lastfm_user');
+                localStorage.removeItem('lastfm_key');
 
                 isDemoSession = false;
                 sessionStorage.removeItem('tunetracker_demo_session');
@@ -1817,7 +1811,6 @@ function setupEventListeners() {
 
             const rawUsername = (registerUsernameInput?.value || '').trim();
             const password = registerPasswordInput?.value || '';
-            const optionalLastFm = (registerLastFmInput?.value || '').trim();
 
             if (rawUsername.length < 3) {
                 showAuthFormError(registerAuthError, 'El nombre de usuario debe tener al menos 3 caracteres.', registerUsernameInput);
@@ -1846,15 +1839,6 @@ function setupEventListeners() {
                     return;
                 }
 
-                if (optionalLastFm) {
-                    const testRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getinfo&user=${encodeURIComponent(optionalLastFm)}&api_key=${encodeURIComponent(DEFAULT_LASTFM_KEY)}&format=json`);
-                    const testData = await testRes.json();
-                    if (testData.error) {
-                        showAuthFormError(registerAuthError, `No se encontró "${optionalLastFm}" en Last.fm. Puedes dejar ese campo vacío para registrarte sin Last.fm.`, registerLastFmInput);
-                        return;
-                    }
-                }
-
                 const salt = generateSaltHex(16);
                 const passwordHash = await hashPasswordWithSalt(password, salt);
                 const nowIso = new Date().toISOString();
@@ -1864,7 +1848,7 @@ function setupEventListeners() {
                     passwordHash,
                     salt,
                     algo: 'pbkdf2-sha256-v1',
-                    lastfmUser: optionalLastFm || null,
+                    lastfmUser: null,
                     createdAt: nowIso,
                     updatedAt: nowIso
                 };
@@ -1875,17 +1859,12 @@ function setupEventListeners() {
                 localStorage.removeItem('spoti_logged_out');
                 setCurrentAuthUser({
                     username: rawUsername,
-                    lastfmUser: optionalLastFm || null,
+                    lastfmUser: null,
                     loggedInAt: nowIso
                 });
 
-                if (optionalLastFm) {
-                    localStorage.setItem('lastfm_user', optionalLastFm);
-                    localStorage.setItem('lastfm_key', DEFAULT_LASTFM_KEY);
-                } else {
-                    localStorage.removeItem('lastfm_user');
-                    localStorage.removeItem('lastfm_key');
-                }
+                localStorage.removeItem('lastfm_user');
+                localStorage.removeItem('lastfm_key');
 
                 isDemoSession = false;
                 sessionStorage.removeItem('tunetracker_demo_session');
