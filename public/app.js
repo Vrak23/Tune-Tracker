@@ -1282,14 +1282,8 @@ const updateToast = document.getElementById('update-toast');
 const btnApplyUpdate = document.getElementById('btn-apply-update');
 const menuForceUpdate = document.getElementById('menu-force-update');
 
-// Last.fm Modal & Drawer DOM
+// Last.fm Drawer DOM
 const drawerLastFmStatus = document.getElementById('drawer-lastfm-status');
-const lastFmModalEl = document.getElementById('lastFmModal');
-const lastFmUsernameInput = document.getElementById('lastfm-username-input');
-const lastFmApiKeyInput = document.getElementById('lastfm-apikey-input');
-const btnLastFmSave = document.getElementById('btn-lastfm-save');
-const btnLastFmDisconnect = document.getElementById('btn-lastfm-disconnect');
-const lastFmError = document.getElementById('lastfm-error');
 
 // Menu Drawer Items
 const filterSearchInput = document.getElementById('filter-search-input');
@@ -1652,7 +1646,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (lastFmAuthError) {
             const errorMessages = {
                 authorization: 'No se pudo autorizar la cuenta de Last.fm. Inténtalo de nuevo.',
-                configuration: 'El inicio de sesión con Last.fm aún no está configurado en el servidor.',
+                configuration: 'Falta configurar LASTFM_SHARED_SECRET en el servidor para activar el inicio de sesión con Last.fm.',
                 verification: 'Last.fm no pudo verificar la autorización. Inténtalo de nuevo.'
             };
             const loginError = document.getElementById('login-auth-error');
@@ -1909,10 +1903,6 @@ function setupEventListeners() {
         });
     }
 
-    if (btnLoginWithLastFm) {
-        btnLoginWithLastFm.addEventListener('click', openLastFmModal);
-    }
-
     const btnLoginDemo = document.getElementById('btn-login-demo');
     if (btnLoginDemo) {
         btnLoginDemo.addEventListener('click', () => {
@@ -2149,29 +2139,15 @@ function setupEventListeners() {
         menuOpenShare.addEventListener('click', prepareShareCard);
     }
     if (menuLastFmConnect) {
-        menuLastFmConnect.addEventListener('click', openLastFmModal);
+        menuLastFmConnect.addEventListener('click', () => {
+            window.location.assign('/api/lastfm/login');
+        });
     }
     if (menuInstallApp) {
         menuInstallApp.addEventListener('click', triggerInstallFlow);
     }
     if (menuLogout) {
         menuLogout.addEventListener('click', handleLogout);
-    }
-
-    // Modal Last.fm
-    if (btnLastFmSave) {
-        btnLastFmSave.addEventListener('click', handleSaveLastFm);
-    }
-    if (lastFmUsernameInput) {
-        lastFmUsernameInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                handleSaveLastFm();
-            }
-        });
-    }
-    if (btnLastFmDisconnect) {
-        btnLastFmDisconnect.addEventListener('click', handleDisconnectLastFm);
     }
 
     // Modal Descargar Tarjeta PNG
@@ -4148,13 +4124,11 @@ function initLastFmState() {
             drawerLastFmStatus.textContent = `@${user}`;
             drawerLastFmStatus.className = 'badge bg-danger bg-opacity-25 text-danger border border-danger border-opacity-25';
         }
-        if (btnLastFmDisconnect) btnLastFmDisconnect.classList.remove('d-none');
     } else {
         if (drawerLastFmStatus) {
             drawerLastFmStatus.textContent = 'Opcional';
             drawerLastFmStatus.className = 'badge bg-secondary bg-opacity-25';
         }
-        if (btnLastFmDisconnect) btnLastFmDisconnect.classList.add('d-none');
     }
 }
 
@@ -4903,10 +4877,10 @@ async function loadStats(silent = false) {
                 <i class="fa-brands fa-lastfm text-danger mb-3" style="font-size: 2.8rem;"></i>
                 <h5 class="fw-bold mb-2">Conecta tu cuenta de Last.fm</h5>
                 <p class="text-secondary small mx-auto mb-3" style="max-width: 420px;">
-                    Para ver tus datos en vivo de Last.fm, ingresa tus credenciales.
+                    Inicia sesión con Last.fm para ver tus datos en vivo.
                 </p>
-                <button class="btn btn-sm btn-danger px-3 py-2 rounded-pill fw-semibold" onclick="openLastFmModal()">
-                    <i class="fa-brands fa-lastfm me-1"></i> Conectar con Last.fm
+                <button class="btn btn-sm btn-danger px-3 py-2 rounded-pill fw-semibold" onclick="window.location.assign('/api/lastfm/login')">
+                    <i class="fa-brands fa-lastfm me-1"></i> Iniciar sesión con Last.fm
                 </button>
             </div>
         `;
@@ -6166,118 +6140,6 @@ async function showItemStats(type, name, artist, isBack = false) {
     if (!artCache[artKey] || (typeof artCache[artKey] === 'string' && !artCache[artKey].includes('scdn.co'))) {
         resolveSpotifyArtwork(name, artist, type, 'item-stats-modal-img');
     }
-}
-
-// ----------------------------------------------------
-// MODAL LAST.FM CONFIGURACIÓN (SIN PEDIR API KEY AL USUARIO)
-// ----------------------------------------------------
-function openLastFmModal() {
-    const { user } = getLastFmCredentials();
-    if (lastFmUsernameInput) lastFmUsernameInput.value = user || '';
-    if (lastFmError) lastFmError.classList.add('d-none');
-
-    const modal = bootstrap.Modal.getOrCreateInstance(lastFmModalEl);
-    modal.show();
-}
-
-async function handleSaveLastFm() {
-    const user = lastFmUsernameInput ? lastFmUsernameInput.value.trim() : '';
-    const key = DEFAULT_LASTFM_KEY;
-
-    if (!user) {
-        if (lastFmError) {
-            lastFmError.textContent = 'Por favor ingresa tu nombre de usuario de Last.fm.';
-            lastFmError.classList.remove('d-none');
-        }
-        return;
-    }
-
-    btnLastFmSave.disabled = true;
-    btnLastFmSave.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Conectando...';
-
-    try {
-        let testRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getinfo&user=${encodeURIComponent(user)}&api_key=${encodeURIComponent(key)}&format=json`);
-        let testData = await testRes.json();
-
-        if (testData.error === 8) {
-            await new Promise(r => setTimeout(r, 1200));
-            testRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getinfo&user=${encodeURIComponent(user)}&api_key=${encodeURIComponent(key)}&format=json`);
-            testData = await testRes.json();
-        }
-
-        if (testData.error) {
-            if (lastFmError) {
-                lastFmError.textContent = `No se encontró el usuario "${user}" en Last.fm. Verifica que esté bien escrito.`;
-                lastFmError.classList.remove('d-none');
-            }
-            btnLastFmSave.disabled = false;
-            btnLastFmSave.innerHTML = '<i class="fa-solid fa-plug me-1.5"></i> Conectar y Sincronizar';
-            return;
-        }
-
-        localStorage.removeItem('spoti_logged_out');
-        isDemoSession = false;
-        sessionStorage.removeItem('tunetracker_demo_session');
-        unifiedDb = null;
-        localStorage.setItem('lastfm_user', user);
-        localStorage.setItem('lastfm_key', key);
-
-        const activeAuth = getCurrentAuthUser();
-        if (activeAuth && activeAuth.username) {
-            activeAuth.lastfmUser = user;
-            setCurrentAuthUser(activeAuth);
-            const uKey = activeAuth.username.toLowerCase();
-            const localAccounts = getLocalAuthAccounts();
-            if (localAccounts[uKey]) {
-                localAccounts[uKey].lastfmUser = user;
-                localAccounts[uKey].updatedAt = new Date().toISOString();
-                saveLocalAuthAccount(uKey, localAccounts[uKey]);
-                pushAuthAccountToCloud(uKey, localAccounts[uKey]);
-            }
-        }
-
-        applyRoleBasedUI();
-        showDashboard();
-        initLastFmState();
-        fetchLastFmGlobalStats();
-
-        const modal = bootstrap.Modal.getInstance(lastFmModalEl);
-        if (modal) modal.hide();
-
-        loadStats();
-    } catch (e) {
-        if (lastFmError) {
-            lastFmError.textContent = 'Error al conectar con los servidores de Last.fm.';
-            lastFmError.classList.remove('d-none');
-        }
-    } finally {
-        btnLastFmSave.disabled = false;
-        btnLastFmSave.innerHTML = '<i class="fa-solid fa-plug me-1.5"></i> Conectar y Sincronizar';
-    }
-}
-
-function handleDisconnectLastFm() {
-    if (getCurrentAuthUser()?.authProvider === 'lastfm') {
-        handleLogout();
-        return;
-    }
-
-    localStorage.removeItem('lastfm_user');
-    localStorage.removeItem('lastfm_key');
-    if (statStrip) statStrip.classList.add('d-none');
-    if (yearsFilterContainer) yearsFilterContainer.classList.add('d-none');
-    if (monthsFilterContainer) monthsFilterContainer.classList.add('d-none');
-    if (currentlyPlayingContainer) {
-        currentlyPlayingContainer.innerHTML = '';
-        currentlyPlayingContainer.classList.add('d-none');
-    }
-    initLastFmState();
-    applyRoleBasedUI();
-
-    const modal = bootstrap.Modal.getInstance(lastFmModalEl);
-    if (modal) modal.hide();
-
-    loadStats();
 }
 
 // ----------------------------------------------------

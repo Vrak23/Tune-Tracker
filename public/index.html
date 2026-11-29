@@ -4438,40 +4438,6 @@
         </div>
     </div>
 
-    <!-- Modal: Iniciar Sesión con Last.fm -->
-    <div class="modal fade" id="lastFmModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content border-secondary border-opacity-25" style="background-color: var(--bg-surface);">
-                <div class="modal-header border-bottom border-secondary border-opacity-10 py-2.5 px-3">
-                    <h6 class="modal-title fw-bold text-danger mb-0"><i class="fa-brands fa-lastfm me-2"></i>Iniciar sesión con Last.fm</h6>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <div class="modal-body p-4">
-                    <div class="p-3 mb-3 rounded-3 border" style="background: rgba(239, 68, 68, 0.08); border-color: rgba(239, 68, 68, 0.25) !important;">
-                        <div class="fw-bold text-white mb-2" style="font-size: 0.82rem;">
-                            <i class="fa-solid fa-sparkles text-danger me-1.5"></i>Funciones que se activan con tu cuenta:
-                        </div>
-                        <ul class="text-secondary small mb-0 ps-3" style="font-size: 0.74rem; line-height: 1.55;">
-                            <li><strong class="text-white">Dynamic Island en Vivo:</strong> Muestra en tiempo real la canción que estás reproduciendo.</li>
-                            <li><strong class="text-white">Conteo Exacto de Scrobbles:</strong> Tus reproducciones reales sincronizadas al instante.</li>
-                            <li><strong class="text-white">Mini-Juegos con tu Música:</strong> Torneo Bracket 16 y Higher/Lower con tus canciones.</li>
-                            <li><strong class="text-white">Racha y Retos Diarios:</strong> Desafíos personalizados con los artistas que escuchas.</li>
-                        </ul>
-                    </div>
-                    <div class="mb-2">
-                        <label class="form-label small fw-semibold text-white">Ingresa tu nombre de usuario de Last.fm:</label>
-                        <input type="text" id="lastfm-username-input" class="form-control bg-black text-white border-secondary" placeholder="Ej: tu_usuario" autocomplete="username">
-                    </div>
-                    <div id="lastfm-error" class="alert alert-danger d-none py-1.5 px-2.5 small mt-2 mb-0"></div>
-                </div>
-                <div class="modal-footer border-top border-secondary border-opacity-10 py-2.5 px-3 justify-content-between">
-                    <button type="button" id="btn-lastfm-disconnect" class="btn btn-sm btn-outline-danger d-none rounded-pill px-3">Cerrar sesión Last.fm</button>
-                    <button type="button" id="btn-lastfm-save" class="btn btn-sm btn-danger ms-auto rounded-pill px-4 fw-semibold">Conectar Cuenta</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <!-- Modal: Supabase Cloud Database Sync -->
     <div class="modal fade" id="gdriveModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
@@ -4922,7 +4888,7 @@
     <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
         <!-- App Logic -->
-    <script src="/app.js?v=93"></script>
+    <script src="/app.js?v=94"></script>
 
     <!-- Barra de Navegación Inferior Móvil (Bottom Navigation Bar) -->
     <nav id="bottom-nav-bar" class="bottom-nav-bar d-none">
