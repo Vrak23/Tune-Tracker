@@ -1693,6 +1693,11 @@ function setupEventListeners() {
 
     if (tabAuthLogin) tabAuthLogin.addEventListener('click', () => switchAuthMode('login'));
     if (tabAuthRegister) tabAuthRegister.addEventListener('click', () => switchAuthMode('register'));
+    if (btnLoginWithLastFm) {
+        btnLoginWithLastFm.addEventListener('click', () => {
+            window.location.assign('https://www.last.fm/login');
+        });
+    }
 
     document.querySelectorAll('.btn-toggle-password').forEach(btn => {
         btn.addEventListener('click', () => {
