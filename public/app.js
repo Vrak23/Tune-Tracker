@@ -7887,8 +7887,9 @@ function initCuratorEvents() {
     }
     if (curatorExcludePast) {
         curatorExcludePast.addEventListener('change', () => {
-            const shouldAutoSelect = curatorSelectedTracks.length > 0;
-            loadCuratorCandidates(shouldAutoSelect);
+            if (typeof clearBenchSelection === 'function') clearBenchSelection();
+            renderCuratorView();
+            triggerGoogleDriveAutoSync();
         });
     }
     if (curatorTargetCount) {
@@ -8611,10 +8612,15 @@ function renderCuratorView() {
         }
     }
 
+    const excludePast = curatorExcludePast ? curatorExcludePast.checked : true;
+    const benchCount = excludePast
+        ? curatorBenchTracks.filter(t => !t.isUsedInPlaylist).length
+        : curatorBenchTracks.length;
+
     if (curatorSelectedNum) curatorSelectedNum.textContent = selectedCount;
-    if (curatorBenchNum) curatorBenchNum.textContent = curatorBenchTracks.length;
+    if (curatorBenchNum) curatorBenchNum.textContent = benchCount;
     const benchBadge = document.getElementById('curator-bench-count-badge');
-    if (benchBadge) benchBadge.textContent = curatorBenchTracks.length;
+    if (benchBadge) benchBadge.textContent = benchCount;
 
     renderCuratorUpcomingPanel();
     renderCuratorSelectedList();
@@ -8749,10 +8755,17 @@ function renderCuratorBenchList() {
     }
 
     const query = (curatorBenchSearch?.value || '').trim().toLowerCase();
-    let filtered = curatorBenchTracks;
+    const excludePast = curatorExcludePast ? curatorExcludePast.checked : true;
+
+    // Si el filtro "Excluir ya en playlists" está activado, filtramos de base las ya usadas
+    let baseBench = curatorBenchTracks;
+    if (excludePast) {
+        baseBench = baseBench.filter(t => !t.isUsedInPlaylist);
+    }
+    let filtered = baseBench;
 
     if (query) {
-        const benchMatches = curatorBenchTracks.filter(t =>
+        const benchMatches = baseBench.filter(t =>
             (t.name || '').toLowerCase().includes(query) ||
             (t.artist || '').toLowerCase().includes(query) ||
             (t.album || '').toLowerCase().includes(query)
@@ -8772,6 +8785,7 @@ function renderCuratorBenchList() {
                     (t.artist || '').toLowerCase().includes(query) ||
                     (t.album || '').toLowerCase().includes(query)) {
                     const usedName = usedByKey.get(k) || (t.uri ? usedByUri.get(t.uri) : '') || '';
+                    if (excludePast && usedName) continue;
                     catalogMatches.push({
                         name: t.name,
                         artist: t.artist,
@@ -8795,6 +8809,7 @@ function renderCuratorBenchList() {
 
     const benchBadge = document.getElementById('curator-bench-count-badge');
     if (benchBadge) benchBadge.textContent = filtered.length;
+    if (curatorBenchNum) curatorBenchNum.textContent = filtered.length;
 
     if (filtered.length === 0) {
         curatorBenchList.innerHTML = `
