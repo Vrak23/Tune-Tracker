@@ -1088,22 +1088,59 @@ let unifiedDb = null;
 let isUnifiedDbLoading = false;
 let spotifyDb = null;
 let isSpotifyDbLoading = false;
+function dedupeScrobbleList(tracks, windowSec = 45) {
+    if (!Array.isArray(tracks) || tracks.length === 0) return [];
+    const norm = (s) => String(s || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]/g, '');
+
+    const nowPlaying = [];
+    const dated = [];
+    for (const t of tracks) {
+        if (!t) continue;
+        if (t['@attr']?.nowplaying === 'true') {
+            if (nowPlaying.length === 0) nowPlaying.push(t);
+            continue;
+        }
+        const uts = parseInt(t?.date?.uts || t?.uts, 10) || 0;
+        if (uts > 0) dated.push({ t, uts });
+    }
+
+    dated.sort((a, b) => a.uts - b.uts);
+    const lastSeenByTrack = new Map();
+    const kept = [];
+
+    for (const { t, uts } of dated) {
+        const artistName = typeof t.artist === 'string'
+            ? t.artist
+            : (t.artist?.['#text'] || t.artist?.name || '');
+        const key = `${norm(t.name)}:::${norm(artistName)}`;
+        const prevUts = lastSeenByTrack.get(key);
+        if (prevUts !== undefined && (uts - prevUts) <= windowSec) {
+            continue;
+        }
+        lastSeenByTrack.set(key, uts);
+        kept.push(t);
+    }
+
+    kept.sort((a, b) => {
+        const ub = parseInt(b.date?.uts || b.uts, 10) || 0;
+        const ua = parseInt(a.date?.uts || a.uts, 10) || 0;
+        return ub - ua;
+    });
+
+    return [...nowPlaying, ...kept];
+}
+
 let lastFmRecentDelta = (() => {
     try {
         const raw = localStorage.getItem('tunetracker_delta_cache');
         if (raw) {
             const arr = JSON.parse(raw);
             if (Array.isArray(arr)) {
-                const map = new Map();
-                arr.forEach(t => {
-                    const u = t?.date?.uts || t?.uts;
-                    if (u) map.set(`${u}:::${t.name}`, t);
-                });
-                const sorted = Array.from(map.values()).sort((a, b) => {
-                    const ub = parseInt(b.date?.uts || b.uts, 10) || 0;
-                    const ua = parseInt(a.date?.uts || a.uts, 10) || 0;
-                    return ub - ua;
-                });
+                const sorted = dedupeScrobbleList(arr, 45);
                 try { localStorage.setItem('tunetracker_delta_cache', JSON.stringify(sorted)); } catch (_) {}
                 return sorted;
             }
@@ -2280,62 +2317,59 @@ async function getActiveDatabase(requireFull = false) {
     return await loadUnifiedDatabase(requireFull);
 }
 
+let lastFmDeltaInFlight = null;
+
 async function fetchLastFmDelta(force = false) {
     if (hasFetchedLastFmDelta && !force) return lastFmRecentDelta;
+    if (lastFmDeltaInFlight && !force) return lastFmDeltaInFlight;
     const { user, key } = getLastFmCredentials();
     if (!user || !key) return lastFmRecentDelta;
 
-    try {
-        let maxUTS = 0;
-        if (!force && Array.isArray(lastFmRecentDelta) && lastFmRecentDelta.length > 0) {
-            lastFmRecentDelta.forEach(t => {
-                const u = parseInt(t.date?.uts, 10);
-                if (u > maxUTS) maxUTS = u;
-            });
-        }
+    const run = (async () => {
+        try {
+            let maxUTS = 0;
+            if (Array.isArray(lastFmRecentDelta) && lastFmRecentDelta.length > 0) {
+                lastFmRecentDelta.forEach(t => {
+                    const u = parseInt(t.date?.uts || t.uts, 10);
+                    if (u > maxUTS) maxUTS = u;
+                });
+            }
 
-        const cutoffUTS = (maxUTS > 0) ? (maxUTS + 1) : Math.floor(new Date('2026-10-14T21:59:34Z').getTime() / 1000);
-        const newTracks = [];
-        let page = 1;
-        let totalPages = 1;
-        let ok = true;
-        const maxPages = (maxUTS > 0) ? 3 : 25;
+            const cutoffUTS = (maxUTS > 0) ? Math.max(0, maxUTS - 60) : Math.floor(new Date('2026-10-14T21:59:34Z').getTime() / 1000);
+            const newTracks = [];
+            let page = 1;
+            let totalPages = 1;
+            let ok = true;
+            const maxPages = (maxUTS > 0) ? 3 : 25;
 
-        while (page <= totalPages && page <= maxPages) {
-            const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${encodeURIComponent(user)}&from=${cutoffUTS}&api_key=${encodeURIComponent(key)}&limit=200&page=${page}&format=json`);
-            if (!res.ok) { ok = false; break; }
-            const data = await res.json();
-            const raw = data?.recenttracks?.track || [];
-            const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
-            list.forEach(t => { if (t && t.date && t.date.uts) newTracks.push(t); });
-            totalPages = parseInt(data?.recenttracks?.['@attr']?.totalPages || '1', 10) || 1;
-            page++;
-        }
+            while (page <= totalPages && page <= maxPages) {
+                const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${encodeURIComponent(user)}&from=${cutoffUTS}&api_key=${encodeURIComponent(key)}&limit=200&page=${page}&format=json`);
+                if (!res.ok) { ok = false; break; }
+                const data = await res.json();
+                const raw = data?.recenttracks?.track || [];
+                const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+                list.forEach(t => { if (t && t.date && t.date.uts) newTracks.push(t); });
+                totalPages = parseInt(data?.recenttracks?.['@attr']?.totalPages || '1', 10) || 1;
+                page++;
+            }
 
-        if (ok) {
-            const map = new Map();
-            (lastFmRecentDelta || []).forEach(t => {
-                const u = t?.date?.uts || t?.uts;
-                if (u) map.set(`${u}:::${t.name}`, t);
-            });
-            newTracks.forEach(t => {
-                const u = t?.date?.uts || t?.uts;
-                if (u) map.set(`${u}:::${t.name}`, t);
-            });
-            lastFmRecentDelta = Array.from(map.values()).sort((a, b) => {
-                const utsb = parseInt(b.date?.uts || b.uts, 10) || 0;
-                const utsa = parseInt(a.date?.uts || a.uts, 10) || 0;
-                return utsb - utsa;
-            });
-            hasFetchedLastFmDelta = true;
-            try {
-                localStorage.setItem('tunetracker_delta_cache', JSON.stringify(lastFmRecentDelta));
-            } catch (e) {}
+            if (ok) {
+                lastFmRecentDelta = dedupeScrobbleList([...(lastFmRecentDelta || []), ...newTracks], 45);
+                hasFetchedLastFmDelta = true;
+                try {
+                    localStorage.setItem('tunetracker_delta_cache', JSON.stringify(lastFmRecentDelta));
+                } catch (e) {}
+            }
+        } catch (e) {
+            console.warn('Error al consultar delta de Last.fm:', e);
+        } finally {
+            lastFmDeltaInFlight = null;
         }
-    } catch (e) {
-        console.warn('Error al consultar delta de Last.fm:', e);
-    }
-    return lastFmRecentDelta;
+        return lastFmRecentDelta;
+    })();
+
+    if (!force) lastFmDeltaInFlight = run;
+    return run;
 }
 
 async function switchDataSource(source) {
@@ -4820,16 +4854,7 @@ async function loadStats(silent = false) {
                 uri: r.uri
             }));
 
-            const combinedRecent = [...deltaFormatted, ...spotifyFormatted];
-            combinedRecent.sort((a, b) => {
-                const aNow = a['@attr']?.nowplaying === 'true';
-                const bNow = b['@attr']?.nowplaying === 'true';
-                if (aNow && !bNow) return -1;
-                if (!aNow && bNow) return 1;
-                const utsb = parseInt(b.date?.uts, 10) || 0;
-                const utsa = parseInt(a.date?.uts, 10) || 0;
-                return utsb - utsa;
-            });
+            const combinedRecent = dedupeScrobbleList([...deltaFormatted, ...spotifyFormatted], 45);
 
             if (combinedRecent.length === 0) {
                 statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron reproducciones registradas.</div>';
@@ -4963,20 +4988,11 @@ async function loadStats(silent = false) {
             const data = await res.json();
             loader.classList.add('d-none');
             const rawTracks = data?.recenttracks?.track || [];
-            const tracks = Array.isArray(rawTracks) ? rawTracks : (rawTracks ? [rawTracks] : []);
+            const tracks = dedupeScrobbleList(Array.isArray(rawTracks) ? rawTracks : (rawTracks ? [rawTracks] : []), 45);
             if (tracks.length === 0) {
                 statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron reproducciones recientes.</div>';
                 return;
             }
-            tracks.sort((a, b) => {
-                const aNow = a['@attr']?.nowplaying === 'true';
-                const bNow = b['@attr']?.nowplaying === 'true';
-                if (aNow && !bNow) return -1;
-                if (!aNow && bNow) return 1;
-                const utsb = parseInt(b.date?.uts || b.uts, 10) || 0;
-                const utsa = parseInt(a.date?.uts || a.uts, 10) || 0;
-                return utsb - utsa;
-            });
             currentLoadedItems = tracks;
             renderRecent(tracks);
             return;
@@ -5163,20 +5179,11 @@ async function loadTimestampRangeStats(user, key, fromUTS, toUTS, emptyLabel) {
             const data = await res.json();
             loader.classList.add('d-none');
             const rawTracks = data?.recenttracks?.track || [];
-            const tracks = Array.isArray(rawTracks) ? rawTracks : (rawTracks ? [rawTracks] : []);
+            const tracks = dedupeScrobbleList(Array.isArray(rawTracks) ? rawTracks : (rawTracks ? [rawTracks] : []), 45);
             if (tracks.length === 0) {
                 statsList.innerHTML = `<div class="text-center text-secondary py-5">No se encontraron reproducciones registradas en ${emptyLabel}.</div>`;
                 return;
             }
-            tracks.sort((a, b) => {
-                const aNow = a['@attr']?.nowplaying === 'true';
-                const bNow = b['@attr']?.nowplaying === 'true';
-                if (aNow && !bNow) return -1;
-                if (!aNow && bNow) return 1;
-                const utsb = parseInt(b.date?.uts, 10) || 0;
-                const utsa = parseInt(a.date?.uts, 10) || 0;
-                return utsb - utsa;
-            });
             currentLoadedItems = tracks;
             renderRecent(tracks);
             return;
@@ -10174,11 +10181,11 @@ async function getTodayPlays(db) {
                 if (res.ok) {
                     const data = await res.json();
                     const raw = data?.recenttracks?.track || [];
-                    const list = Array.isArray(raw) ? raw : [raw];
+                    const list = dedupeScrobbleList((Array.isArray(raw) ? raw : [raw]).filter(t => t?.date?.uts), 45);
                     todayPlaysCache = {
                         day: todayKey,
                         at: Date.now(),
-                        plays: list.filter(t => t?.date?.uts).map(t => ({
+                        plays: list.map(t => ({
                             name: t.name,
                             artist: lastFmArtistName(t),
                             album: t.album?.['#text'] || '',
