@@ -407,6 +407,50 @@ app.post('/api/spotify-token', async (req, res) => {
     }
 });
 
+function normalizeListenKey(trackName, artistName) {
+    const norm = (s) => String(s || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]/g, '');
+    return `${norm(trackName)}:::${norm(artistName)}`;
+}
+
+async function filterNonDuplicateListens(rows, userId = OWNER_USER_ID, windowMs = 60000) {
+    if (!Array.isArray(rows) || rows.length === 0) return [];
+    const timestamps = rows.map(r => new Date(r.played_at).getTime()).filter(Number.isFinite);
+    if (timestamps.length === 0) return [];
+
+    const minIso = new Date(Math.min(...timestamps) - windowMs).toISOString();
+    const maxIso = new Date(Math.max(...timestamps) + windowMs).toISOString();
+
+    let existing = [];
+    try {
+        existing = await supabaseAdminFetch(
+            `spotitracker_listens?user_id=eq.${encodeURIComponent(userId)}&played_at=gte.${encodeURIComponent(minIso)}&played_at=lte.${encodeURIComponent(maxIso)}&select=played_at,track_name,artist_name&limit=200`
+        ) || [];
+    } catch (e) {
+        console.warn('No se pudo consultar duplicados previos en Supabase:', e.message);
+    }
+
+    const existingBuckets = existing.map(e => ({
+        key: normalizeListenKey(e.track_name, e.artist_name),
+        ms: new Date(e.played_at).getTime()
+    }));
+
+    const kept = [];
+    for (const row of rows) {
+        const key = normalizeListenKey(row.track_name, row.artist_name);
+        const rowMs = new Date(row.played_at).getTime();
+        const isDup = existingBuckets.some(ex => ex.key === key && Math.abs(ex.ms - rowMs) <= windowMs);
+        if (!isDup) {
+            kept.push(row);
+            existingBuckets.push({ key, ms: rowMs });
+        }
+    }
+    return kept;
+}
+
 // Sincronizar las últimas 50 reproducciones de Spotify hacia Supabase
 async function syncSpotifyRecentlyPlayed(userId = OWNER_USER_ID) {
     const accessToken = await getOwnerSpotifyAccessToken(userId);
@@ -422,7 +466,7 @@ async function syncSpotifyRecentlyPlayed(userId = OWNER_USER_ID) {
     const spData = await spRes.json();
     const items = Array.isArray(spData.items) ? spData.items : [];
     if (items.length === 0) {
-        return { ok: true, fetched: 0, synced_at: new Date().toISOString() };
+        return { ok: true, fetched: 0, inserted: 0, synced_at: new Date().toISOString() };
     }
 
     const rows = items.map(item => {
@@ -441,13 +485,16 @@ async function syncSpotifyRecentlyPlayed(userId = OWNER_USER_ID) {
         };
     });
 
-    await supabaseAdminFetch('spotitracker_listens?on_conflict=user_id,played_at', {
-        method: 'POST',
-        headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
-        body: JSON.stringify(rows)
-    });
+    const filteredRows = await filterNonDuplicateListens(rows, userId, 60000);
+    if (filteredRows.length > 0) {
+        await supabaseAdminFetch('spotitracker_listens?on_conflict=user_id,played_at', {
+            method: 'POST',
+            headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+            body: JSON.stringify(filteredRows)
+        });
+    }
 
-    return { ok: true, fetched: rows.length, synced_at: new Date().toISOString() };
+    return { ok: true, fetched: rows.length, inserted: filteredRows.length, synced_at: new Date().toISOString() };
 }
 
 app.all('/api/spotify-sync', async (req, res) => {
@@ -457,6 +504,51 @@ app.all('/api/spotify-sync', async (req, res) => {
         return res.json(result);
     } catch (err) {
         console.error('Error en /api/spotify-sync:', err.message);
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+// Registrar scrobble en vivo cuando una canción termina o se skipea tras >=30s
+app.post('/api/spotify-scrobble', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+        const {
+            track_name,
+            artist_name,
+            album_name = null,
+            duration_ms = 0,
+            spotify_track_id = null,
+            image_url = null,
+            played_at = null
+        } = req.body || {};
+
+        if (!track_name || !artist_name) {
+            return res.status(400).json({ ok: false, error: 'Falta track_name o artist_name' });
+        }
+
+        const row = {
+            user_id: OWNER_USER_ID,
+            played_at: played_at ? new Date(played_at).toISOString() : new Date().toISOString(),
+            track_name: String(track_name),
+            artist_name: String(artist_name),
+            album_name: album_name ? String(album_name) : null,
+            duration_ms: Number(duration_ms) || 0,
+            spotify_track_id: spotify_track_id ? String(spotify_track_id) : null,
+            image_url: image_url ? String(image_url) : null
+        };
+
+        const filteredRows = await filterNonDuplicateListens([row], OWNER_USER_ID, 60000);
+        if (filteredRows.length > 0) {
+            await supabaseAdminFetch('spotitracker_listens?on_conflict=user_id,played_at', {
+                method: 'POST',
+                headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+                body: JSON.stringify(filteredRows)
+            });
+        }
+
+        return res.json({ ok: true, inserted: filteredRows.length > 0 });
+    } catch (err) {
+        console.error('Error en /api/spotify-scrobble:', err.message);
         return res.status(500).json({ ok: false, error: err.message });
     }
 });

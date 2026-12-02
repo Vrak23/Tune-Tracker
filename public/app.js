@@ -4017,10 +4017,28 @@ let currentlyPlayingTimer = null;
 let lastPlayingTrackKey = null;
 let lastPlayingSongKey = null;
 let lastPlayingProgressMs = 0;
+let lastPlayingTrackData = null;
+let lastPlayingPollAt = 0;
 let currentLiveNowPlayingTrack = null;
 let liveSyncDelayTimer = null;
 let lastFmPlayingFailureCount = 0;
 let lastFmPlayingCooldownUntil = 0;
+
+async function recordLiveSpotifyScrobble(trackPayload) {
+    if (!trackPayload || !trackPayload.track_name || !trackPayload.artist_name) return;
+    try {
+        await fetch('/api/spotify-scrobble', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                ...trackPayload,
+                played_at: new Date().toISOString()
+            })
+        });
+    } catch (e) {
+        console.warn('No se pudo registrar scrobble en vivo:', e);
+    }
+}
 
 async function fetchCurrentlyPlaying() {
     if (!navigator.onLine) return;
@@ -4104,21 +4122,44 @@ async function fetchCurrentlyPlaying() {
                 if (isPlaying) {
                     const songChanged = lastPlayingSongKey !== null && lastPlayingSongKey !== songKey;
                     const songRepeated = lastPlayingSongKey === songKey && lastPlayingProgressMs > 30000 && progressMs < 20000;
-                    if (songChanged || songRepeated) {
-                        if (liveSyncDelayTimer) clearTimeout(liveSyncDelayTimer);
-                        liveSyncDelayTimer = setTimeout(() => {
-                            liveSyncDelayTimer = null;
-                            refreshLiveData();
-                        }, 2500);
+                    if ((songChanged || songRepeated) && lastPlayingTrackData) {
+                        const prevTrack = lastPlayingTrackData;
+                        const effectiveProgress = prevTrack.progress_ms + Math.min(10000, Date.now() - lastPlayingPollAt);
+                        if (effectiveProgress >= 30000) {
+                            recordLiveSpotifyScrobble(prevTrack).then(() => refreshLiveData());
+                        } else {
+                            if (liveSyncDelayTimer) clearTimeout(liveSyncDelayTimer);
+                            liveSyncDelayTimer = setTimeout(() => {
+                                liveSyncDelayTimer = null;
+                                refreshLiveData();
+                            }, 2500);
+                        }
                         if (currentActiveView === 'catalog' && currentType === 'recent') {
                             loadStats(true);
                         }
                     }
                     lastPlayingSongKey = songKey;
                     lastPlayingProgressMs = progressMs;
+                    lastPlayingTrackData = {
+                        track_name: trackName,
+                        artist_name: artistName,
+                        album_name: spData.album_name || '',
+                        duration_ms: Number(spData.duration_ms || 0),
+                        spotify_track_id: spData.spotify_track_id || null,
+                        image_url: spData.image_url || null,
+                        progress_ms: progressMs
+                    };
+                    lastPlayingPollAt = Date.now();
                 } else {
+                    if (lastPlayingTrackData) {
+                        const prevTrack = lastPlayingTrackData;
+                        const effectiveProgress = prevTrack.progress_ms + Math.min(10000, Date.now() - lastPlayingPollAt);
+                        lastPlayingTrackData = null;
+                        if (effectiveProgress >= 30000) {
+                            recordLiveSpotifyScrobble(prevTrack).then(() => refreshLiveData());
+                        }
+                    }
                     if (lastPlayingSongKey !== null && lastSeenScrobbleUts === null && playedAtUts) {
-                        // Venía sonando en vivo y se detuvo: forzar actualización de scrobbles
                         lastSeenScrobbleUts = '0';
                     }
                     lastPlayingSongKey = null;
