@@ -467,9 +467,21 @@ app.get('/api/spotify-now-playing', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
         const accessToken = await getOwnerSpotifyAccessToken(OWNER_USER_ID);
-        const cpRes = await fetch('https://api.spotify.com/v1/me/player/currently-playing', {
-            headers: { Authorization: `Bearer ${accessToken}` }
-        });
+        const [cpRes, rpRes] = await Promise.all([
+            fetch('https://api.spotify.com/v1/me/player/currently-playing', {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            }),
+            fetch('https://api.spotify.com/v1/me/player/recently-played?limit=1', {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            })
+        ]);
+
+        let last = null;
+        if (rpRes.ok) {
+            const rpData = await rpRes.json();
+            last = rpData?.items?.[0] || null;
+        }
+        const lastPlayedAt = last?.played_at || null;
 
         if (cpRes.status === 200) {
             const cpData = await cpRes.json();
@@ -485,36 +497,31 @@ app.get('/api/spotify-now-playing', async (req, res) => {
                     duration_ms: track.duration_ms || 0,
                     progress_ms: cpData.progress_ms || 0,
                     spotify_track_id: track.id || null,
-                    played_at: new Date().toISOString()
+                    played_at: new Date().toISOString(),
+                    last_played_at: lastPlayedAt
                 });
             }
         }
 
         // Fallback: última canción reproducida
-        const rpRes = await fetch('https://api.spotify.com/v1/me/player/recently-played?limit=1', {
-            headers: { Authorization: `Bearer ${accessToken}` }
-        });
-        if (rpRes.ok) {
-            const rpData = await rpRes.json();
-            const last = rpData?.items?.[0];
-            if (last && last.track) {
-                const track = last.track;
-                const artists = Array.isArray(track.artists) ? track.artists.map(a => a.name).join(', ') : '';
-                return res.json({
-                    isPlaying: false,
-                    track_name: track.name,
-                    artist_name: artists,
-                    album_name: track.album?.name || '',
-                    image_url: track.album?.images?.[0]?.url || null,
-                    duration_ms: track.duration_ms || 0,
-                    progress_ms: 0,
-                    spotify_track_id: track.id || null,
-                    played_at: last.played_at
-                });
-            }
+        if (last && last.track) {
+            const track = last.track;
+            const artists = Array.isArray(track.artists) ? track.artists.map(a => a.name).join(', ') : '';
+            return res.json({
+                isPlaying: false,
+                track_name: track.name,
+                artist_name: artists,
+                album_name: track.album?.name || '',
+                image_url: track.album?.images?.[0]?.url || null,
+                duration_ms: track.duration_ms || 0,
+                progress_ms: 0,
+                spotify_track_id: track.id || null,
+                played_at: last.played_at,
+                last_played_at: lastPlayedAt
+            });
         }
 
-        return res.json({ isPlaying: false });
+        return res.json({ isPlaying: false, last_played_at: lastPlayedAt });
     } catch (err) {
         console.error('Error en /api/spotify-now-playing:', err.message);
         return res.status(500).json({ isPlaying: false, error: err.message });

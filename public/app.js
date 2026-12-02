@@ -4125,7 +4125,14 @@ async function fetchCurrentlyPlaying() {
                     lastPlayingProgressMs = 0;
                 }
 
-                handleLiveScrobbleCheck([firstTrack]);
+                const lastFinishedUts = spData?.last_played_at
+                    ? String(Math.floor(new Date(spData.last_played_at).getTime() / 1000))
+                    : null;
+                const checkTracks = [firstTrack];
+                if (lastFinishedUts) {
+                    checkTracks.push({ date: { uts: lastFinishedUts, '#text': spData.last_played_at } });
+                }
+                handleLiveScrobbleCheck(checkTracks);
 
                 const trackKey = `${trackName}:::${artistName}:::${isPlaying ? 'live' : 'recent'}`;
 
