@@ -50,6 +50,107 @@ const SUPABASE_ANON_KEY = 'sb_publishable_C7JjbD4TMFzBGysYO835GQ_s1rRzvm-';
 const SUPABASE_REST_URL = `${SUPABASE_PROJECT_URL}/rest/v1/spotitracker_curator`;
 const CLOUD_AUTOSYNC_KEY = 'spotitracker_cloud_autosync';
 const CLOUD_LAST_SYNC_KEY = 'spotitracker_cloud_last_sync';
+const SUPABASE_LISTENS_URL = `${SUPABASE_PROJECT_URL}/rest/v1/spotitracker_listens`;
+const SPOTIFY_OWNER_USER_ID = 'Vrak_23';
+let _lastSpotifySyncAt = 0;
+
+async function syncSpotifyRefreshTokenToBackend(refreshToken, accessTokenVal, expiresIn) {
+    if (!refreshToken) return;
+    try {
+        await fetch('/api/spotify-token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                user_id: SPOTIFY_OWNER_USER_ID,
+                refresh_token: refreshToken,
+                access_token: accessTokenVal || null,
+                expires_in: expiresIn || 3600
+            })
+        });
+    } catch (e) {
+        console.warn('No se pudo respaldar refresh_token en backend:', e);
+    }
+}
+
+async function triggerSpotifySync(force = false) {
+    const now = Date.now();
+    if (!force && now - _lastSpotifySyncAt < 90000) return;
+    _lastSpotifySyncAt = now;
+    try {
+        await fetch('/api/spotify-sync', { method: 'POST' });
+    } catch (e) {
+        console.warn('Error en sync de Spotify:', e);
+    }
+}
+
+async function fetchSupabaseListens({ fromIso = null, toIso = null, limit = 1000, userId = SPOTIFY_OWNER_USER_ID } = {}) {
+    const params = new URLSearchParams({
+        select: 'played_at,track_name,artist_name,album_name,duration_ms,spotify_track_id,image_url',
+        user_id: `eq.${userId}`,
+        order: 'played_at.desc',
+        limit: String(limit)
+    });
+    let url = `${SUPABASE_LISTENS_URL}?${params.toString()}`;
+    if (fromIso) url += `&played_at=gte.${encodeURIComponent(fromIso)}`;
+    if (toIso) url += `&played_at=lte.${encodeURIComponent(toIso)}`;
+
+    const res = await fetch(url, {
+        headers: {
+            apikey: SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+        }
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+}
+
+function listensToLastFmTracks(listens) {
+    return listens.map(row => ({
+        name: row.track_name,
+        artist: { '#text': row.artist_name, name: row.artist_name },
+        album: { '#text': row.album_name || '' },
+        date: { uts: String(Math.floor(new Date(row.played_at).getTime() / 1000)), '#text': row.played_at },
+        image: row.image_url ? [{ '#text': row.image_url, size: 'extralarge' }] : [],
+        duration_ms: row.duration_ms || 0,
+        spotify_track_id: row.spotify_track_id || null
+    }));
+}
+
+function computeTopsFromListens(listens, type = 'tracks', limit = 50) {
+    const map = new Map();
+    for (const row of listens) {
+        let key = '';
+        let name = '';
+        let artist = row.artist_name || '';
+        if (type === 'artists') {
+            name = row.artist_name || 'Desconocido';
+            key = name.toLowerCase();
+            artist = '';
+        } else if (type === 'albums') {
+            name = row.album_name || row.track_name || 'Desconocido';
+            key = `${name.toLowerCase()}|||${artist.toLowerCase()}`;
+        } else {
+            name = row.track_name || 'Desconocido';
+            key = `${name.toLowerCase()}|||${artist.toLowerCase()}`;
+        }
+        const existing = map.get(key);
+        if (existing) {
+            existing.playcount += 1;
+            if (!existing.image_url && row.image_url) existing.image_url = row.image_url;
+        } else {
+            map.set(key, {
+                name,
+                artist,
+                playcount: 1,
+                image_url: row.image_url || null
+            });
+        }
+    }
+    return Array.from(map.values())
+        .sort((a, b) => b.playcount - a.playcount)
+        .slice(0, limit);
+}
 
 // Global Legacy Filter Elements (Safe declarations to prevent TDZ/ReferenceError)
 let yearsFilterContainer = null;
@@ -2336,22 +2437,13 @@ async function fetchLastFmDelta(force = false) {
             }
 
             const cutoffUTS = (maxUTS > 0) ? Math.max(0, maxUTS - 60) : Math.floor(new Date('2026-10-14T21:59:34Z').getTime() / 1000);
-            const newTracks = [];
-            let page = 1;
-            let totalPages = 1;
-            let ok = true;
-            const maxPages = (maxUTS > 0) ? 3 : 25;
-
-            while (page <= totalPages && page <= maxPages) {
-                const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${encodeURIComponent(user)}&from=${cutoffUTS}&api_key=${encodeURIComponent(key)}&limit=200&page=${page}&format=json`);
-                if (!res.ok) { ok = false; break; }
-                const data = await res.json();
-                const raw = data?.recenttracks?.track || [];
-                const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
-                list.forEach(t => { if (t && t.date && t.date.uts) newTracks.push(t); });
-                totalPages = parseInt(data?.recenttracks?.['@attr']?.totalPages || '1', 10) || 1;
-                page++;
-            }
+            await triggerSpotifySync();
+            const listens = await fetchSupabaseListens({
+                fromIso: new Date(cutoffUTS * 1000).toISOString(),
+                limit: 1000
+            });
+            const newTracks = listensToLastFmTracks(listens);
+            const ok = true;
 
             if (ok) {
                 lastFmRecentDelta = dedupeScrobbleList([...(lastFmRecentDelta || []), ...newTracks], 45);
@@ -2916,45 +3008,23 @@ async function fetchMonthlyDailyCountsFromLastFm(year, month, periodRange, db) {
     window.__dailyMonthInFlight[memKey] = true;
 
     try {
-        const fromUTS = Math.floor(new Date(year, month - 1, 1, 0, 0, 0).getTime() / 1000);
         const daysInMonth = new Date(year, month, 0).getDate();
-        const toUTS = Math.floor(new Date(year, month - 1, daysInMonth, 23, 59, 59).getTime() / 1000);
-
-        const fetchPage = async (page) => {
-            const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${encodeURIComponent(user)}&from=${fromUTS}&to=${toUTS}&limit=200&page=${page}&api_key=${encodeURIComponent(key)}&format=json`);
-            if (!res.ok) return null;
-            return res.json();
-        };
-
-        const first = await fetchPage(1);
-        if (!first?.recenttracks) return;
+        const fromIso = new Date(year, month - 1, 1, 0, 0, 0).toISOString();
+        const toIso = new Date(year, month - 1, daysInMonth, 23, 59, 59).toISOString();
+        const listens = await fetchSupabaseListens({ fromIso, toIso, limit: 2000 });
+        if (!Array.isArray(listens)) return;
 
         const counts = {};
         for (let d = 1; d <= daysInMonth; d++) counts[d] = 0;
 
-        const addTracks = (data) => {
-            const raw = data?.recenttracks?.track || [];
-            const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
-            list.forEach(t => {
-                const uts = parseInt(t?.date?.uts, 10);
-                if (!uts) return;
-                const d = new Date(uts * 1000);
-                if (d.getFullYear() === year && (d.getMonth() + 1) === month) {
-                    const day = d.getDate();
-                    counts[day] = (counts[day] || 0) + 1;
-                }
-            });
-        };
-
-        addTracks(first);
-        const totalPages = Math.min(30, parseInt(first?.recenttracks?.['@attr']?.totalPages || '1', 10) || 1);
-
-        for (let p = 2; p <= totalPages; p += 4) {
-            const batch = [];
-            for (let j = p; j < p + 4 && j <= totalPages; j++) batch.push(fetchPage(j));
-            const results = await Promise.all(batch);
-            results.forEach(r => { if (r) addTracks(r); });
-        }
+        listens.forEach(row => {
+            if (!row?.played_at) return;
+            const d = new Date(row.played_at);
+            if (d.getFullYear() === year && (d.getMonth() + 1) === month) {
+                const day = d.getDate();
+                counts[day] = (counts[day] || 0) + 1;
+            }
+        });
 
         const totalFetched = Object.values(counts).reduce((a, b) => a + b, 0);
         if (totalFetched > 0) {
@@ -3719,6 +3789,7 @@ async function fetchAccessToken(code) {
             localStorage.setItem('spotify_access_token', accessToken);
             if (data.refresh_token) {
                 localStorage.setItem('spotify_refresh_token', data.refresh_token);
+                syncSpotifyRefreshTokenToBackend(data.refresh_token, data.access_token, data.expires_in);
             }
             const expiresAt = Date.now() + ((data.expires_in || 3600) * 1000);
             localStorage.setItem('spotify_token_expires_at', String(expiresAt));
@@ -3994,10 +4065,9 @@ async function fetchCurrentlyPlaying() {
         currentlyPlayingContainer.classList.remove('d-none');
     }
     try {
-            const lfRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${encodeURIComponent(user)}&api_key=${encodeURIComponent(key)}&limit=2&format=json`);
-            if (!lfRes.ok) {
+            const spRes = await fetch('/api/spotify-now-playing');
+            if (!spRes.ok) {
                 lastFmPlayingFailureCount++;
-                // Backoff progresivo: 30s -> 60s -> 120s -> máx 5 min si Last.fm está caído con error 500
                 const delay = Math.min(30000 * Math.pow(2, Math.min(lastFmPlayingFailureCount - 1, 3)), 300000);
                 lastFmPlayingCooldownUntil = Date.now() + delay;
                 return;
@@ -4005,11 +4075,15 @@ async function fetchCurrentlyPlaying() {
             lastFmPlayingFailureCount = 0;
             lastFmPlayingCooldownUntil = 0;
 
-            const lfData = await lfRes.json();
-            const tracksArr = Array.isArray(lfData?.recenttracks?.track) ? lfData.recenttracks.track : (lfData?.recenttracks?.track ? [lfData.recenttracks.track] : []);
-            const firstTrack = tracksArr[0];
-            handleLiveScrobbleCheck(tracksArr);
-            const isPlaying = firstTrack && firstTrack['@attr']?.nowplaying === 'true';
+            const spData = await spRes.json();
+            const isPlaying = Boolean(spData?.isPlaying);
+            const firstTrack = spData?.track_name ? {
+                name: spData.track_name,
+                artist: { '#text': spData.artist_name || '', name: spData.artist_name || '' },
+                image: spData.image_url ? [{ '#text': spData.image_url, size: 'extralarge' }] : [],
+                '@attr': isPlaying ? { nowplaying: 'true' } : undefined
+            } : null;
+            if (firstTrack) handleLiveScrobbleCheck([firstTrack]);
 
             if (firstTrack) {
                 const trackName = firstTrack.name || '';
@@ -4917,78 +4991,41 @@ async function loadStats(silent = false) {
         else if (apiPeriod === 'last-month') apiPeriod = '1month';
         else if (apiPeriod === 'last-6-months') apiPeriod = '6month';
 
-        // 1. TOP CANCIONES (Ordenado por scrobbles)
-        if (currentType === 'tracks') {
-            const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.gettoptracks&user=${encodeURIComponent(user)}&period=${apiPeriod}&limit=${currentLimit}&api_key=${encodeURIComponent(key)}&format=json`);
-            if (!res.ok) {
-                loader.classList.add('d-none');
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se pudo consultar Last.fm en este momento. Intenta de nuevo más tarde.</div>';
-                return;
-            }
-            const data = await res.json();
+        if (currentType === 'tracks' || currentType === 'artists' || currentType === 'albums') {
+            await triggerSpotifySync();
+            const nowMs = Date.now();
+            const periodDaysMap = { '7day': 7, '1month': 30, '3month': 90, '6month': 180, '12month': 365 };
+            const daysBack = periodDaysMap[apiPeriod] || null;
+            const fromIso = daysBack ? new Date(nowMs - daysBack * 86400000).toISOString() : null;
+            const listens = await fetchSupabaseListens({ fromIso, limit: 2000 });
             loader.classList.add('d-none');
-            const tracks = data?.toptracks?.track || [];
-            if (tracks.length === 0) {
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron canciones registradas para este periodo.</div>';
-                return;
-            }
-            currentLoadedItems = tracks;
-            renderTracks(tracks);
-            return;
-        }
 
-        // 2. TOP ARTISTAS (Ordenado por scrobbles)
-        if (currentType === 'artists') {
-            const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.gettopartists&user=${encodeURIComponent(user)}&period=${apiPeriod}&limit=${currentLimit}&api_key=${encodeURIComponent(key)}&format=json`);
-            if (!res.ok) {
-                loader.classList.add('d-none');
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se pudo consultar Last.fm en este momento. Intenta de nuevo más tarde.</div>';
+            const aggregated = computeTopsFromListens(listens, currentType, currentLimit);
+            if (aggregated.length === 0) {
+                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron registros para este periodo.</div>';
                 return;
             }
-            const data = await res.json();
-            loader.classList.add('d-none');
-            const artists = data?.topartists?.artist || [];
-            if (artists.length === 0) {
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron artistas registrados para este periodo.</div>';
-                return;
-            }
-            currentLoadedItems = artists;
-            renderArtists(artists);
-            return;
-        }
 
-        // 3. TOP ÁLBUMES (Ordenado por scrobbles)
-        if (currentType === 'albums') {
-            const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.gettopalbums&user=${encodeURIComponent(user)}&period=${apiPeriod}&limit=${currentLimit}&api_key=${encodeURIComponent(key)}&format=json`);
-            if (!res.ok) {
-                loader.classList.add('d-none');
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se pudo consultar Last.fm en este momento. Intenta de nuevo más tarde.</div>';
-                return;
-            }
-            const data = await res.json();
-            loader.classList.add('d-none');
-            const albums = data?.topalbums?.album || [];
-            if (albums.length === 0) {
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron álbumes registrados para este periodo.</div>';
-                return;
-            }
-            currentLoadedItems = albums;
-            renderAlbums(albums);
+            const formatted = aggregated.map(item => ({
+                name: item.name,
+                artist: currentType === 'artists' ? undefined : { name: item.artist },
+                playcount: String(item.playcount),
+                image: item.image_url ? [{ '#text': item.image_url, size: 'extralarge' }] : []
+            }));
+
+            currentLoadedItems = formatted;
+            if (currentType === 'tracks') renderTracks(formatted);
+            else if (currentType === 'artists') renderArtists(formatted);
+            else if (currentType === 'albums') renderAlbums(formatted);
             return;
         }
 
         // 4. RECIENTES (Historial cronológico)
         if (currentType === 'recent') {
-            const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${encodeURIComponent(user)}&limit=${currentLimit}&api_key=${encodeURIComponent(key)}&format=json`);
-            if (!res.ok) {
-                loader.classList.add('d-none');
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se pudo consultar el historial en Last.fm en este momento. Intenta de nuevo más tarde.</div>';
-                return;
-            }
-            const data = await res.json();
+            await triggerSpotifySync();
+            const listens = await fetchSupabaseListens({ limit: currentLimit });
             loader.classList.add('d-none');
-            const rawTracks = data?.recenttracks?.track || [];
-            const tracks = dedupeScrobbleList(Array.isArray(rawTracks) ? rawTracks : (rawTracks ? [rawTracks] : []), 45);
+            const tracks = dedupeScrobbleList(listensToLastFmTracks(listens), 45);
             if (tracks.length === 0) {
                 statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron reproducciones recientes.</div>';
                 return;
@@ -5105,81 +5142,14 @@ function renderMonthsFilter(year, regYear, regMonth) {
 
 async function loadTimestampRangeStats(user, key, fromUTS, toUTS, emptyLabel) {
     try {
-        // 1. TOP CANCIONES (user.getweeklytrackchart)
-        if (currentType === 'tracks') {
-            const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getweeklytrackchart&user=${encodeURIComponent(user)}&from=${fromUTS}&to=${toUTS}&api_key=${encodeURIComponent(key)}&format=json`);
-            if (!res.ok) {
-                loader.classList.add('d-none');
-                statsList.innerHTML = `<div class="text-center text-secondary py-5">No se pudieron consultar canciones para ${emptyLabel}. Intenta de nuevo más tarde.</div>`;
-                return;
-            }
-            const data = await res.json();
-            loader.classList.add('d-none');
-            const tracks = data?.weeklytrackchart?.track || [];
-            if (tracks.length === 0) {
-                statsList.innerHTML = `<div class="text-center text-secondary py-5">No se encontraron canciones registradas para ${emptyLabel}.</div>`;
-                return;
-            }
-            const sliced = tracks.slice(0, currentLimit);
-            currentLoadedItems = sliced;
-            renderTracks(sliced);
-            return;
-        }
+        await triggerSpotifySync();
+        const fromIso = new Date(Number(fromUTS) * 1000).toISOString();
+        const toIso = new Date(Number(toUTS) * 1000).toISOString();
+        const listens = await fetchSupabaseListens({ fromIso, toIso, limit: 2000 });
+        loader.classList.add('d-none');
 
-        // 2. TOP ARTISTAS (user.getweeklyartistchart)
-        if (currentType === 'artists') {
-            const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getweeklyartistchart&user=${encodeURIComponent(user)}&from=${fromUTS}&to=${toUTS}&api_key=${encodeURIComponent(key)}&format=json`);
-            if (!res.ok) {
-                loader.classList.add('d-none');
-                statsList.innerHTML = `<div class="text-center text-secondary py-5">No se pudieron consultar artistas para ${emptyLabel}. Intenta de nuevo más tarde.</div>`;
-                return;
-            }
-            const data = await res.json();
-            loader.classList.add('d-none');
-            const artists = data?.weeklyartistchart?.artist || [];
-            if (artists.length === 0) {
-                statsList.innerHTML = `<div class="text-center text-secondary py-5">No se encontraron artistas registrados para ${emptyLabel}.</div>`;
-                return;
-            }
-            const sliced = artists.slice(0, currentLimit);
-            currentLoadedItems = sliced;
-            renderArtists(sliced);
-            return;
-        }
-
-        // 3. TOP ÁLBUMES (user.getweeklyalbumchart)
-        if (currentType === 'albums') {
-            const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getweeklyalbumchart&user=${encodeURIComponent(user)}&from=${fromUTS}&to=${toUTS}&api_key=${encodeURIComponent(key)}&format=json`);
-            if (!res.ok) {
-                loader.classList.add('d-none');
-                statsList.innerHTML = `<div class="text-center text-secondary py-5">No se pudieron consultar álbumes para ${emptyLabel}. Intenta de nuevo más tarde.</div>`;
-                return;
-            }
-            const data = await res.json();
-            loader.classList.add('d-none');
-            const albums = data?.weeklyalbumchart?.album || [];
-            if (albums.length === 0) {
-                statsList.innerHTML = `<div class="text-center text-secondary py-5">No se encontraron álbumes registrados para ${emptyLabel}.</div>`;
-                return;
-            }
-            const sliced = albums.slice(0, currentLimit);
-            currentLoadedItems = sliced;
-            renderAlbums(sliced);
-            return;
-        }
-
-        // 4. HISTORIAL RECIENTE (user.getrecenttracks con from y to)
         if (currentType === 'recent') {
-            const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${encodeURIComponent(user)}&from=${fromUTS}&to=${toUTS}&limit=${currentLimit}&api_key=${encodeURIComponent(key)}&format=json`);
-            if (!res.ok) {
-                loader.classList.add('d-none');
-                statsList.innerHTML = `<div class="text-center text-secondary py-5">No se pudo consultar el historial en ${emptyLabel} (servicio de Last.fm no disponible temporalmente).</div>`;
-                return;
-            }
-            const data = await res.json();
-            loader.classList.add('d-none');
-            const rawTracks = data?.recenttracks?.track || [];
-            const tracks = dedupeScrobbleList(Array.isArray(rawTracks) ? rawTracks : (rawTracks ? [rawTracks] : []), 45);
+            const tracks = dedupeScrobbleList(listensToLastFmTracks(listens.slice(0, currentLimit)), 45);
             if (tracks.length === 0) {
                 statsList.innerHTML = `<div class="text-center text-secondary py-5">No se encontraron reproducciones registradas en ${emptyLabel}.</div>`;
                 return;
@@ -5188,10 +5158,29 @@ async function loadTimestampRangeStats(user, key, fromUTS, toUTS, emptyLabel) {
             renderRecent(tracks);
             return;
         }
+
+        const aggregated = computeTopsFromListens(listens, currentType, currentLimit);
+        if (aggregated.length === 0) {
+            statsList.innerHTML = `<div class="text-center text-secondary py-5">No se encontraron registros para ${emptyLabel}.</div>`;
+            return;
+        }
+
+        const formatted = aggregated.map(item => ({
+            name: item.name,
+            artist: currentType === 'artists' ? undefined : { name: item.artist },
+            playcount: String(item.playcount),
+            image: item.image_url ? [{ '#text': item.image_url, size: 'extralarge' }] : []
+        }));
+
+        currentLoadedItems = formatted;
+        if (currentType === 'tracks') renderTracks(formatted);
+        else if (currentType === 'artists') renderArtists(formatted);
+        else if (currentType === 'albums') renderAlbums(formatted);
+        return;
     } catch (err) {
         console.error('Error al cargar stats por rango:', err);
         if (loader) loader.classList.add('d-none');
-        renderErrorState(statsList, 'Error de conexión con Last.fm', `Hubo un problema al consultar datos de ${emptyLabel}.`, 'loadStats');
+        renderErrorState(statsList, 'Error al consultar registros', `Hubo un problema al consultar datos de ${emptyLabel}.`, 'loadStats');
     }
 }
 
@@ -5287,52 +5276,25 @@ async function resolveSpotifyArtwork(name, artist, type = 'track', elementId) {
 
     if (hasSpotifyCache) return artCache[key];
 
-    // 2. Fallback Last.fm API directa en cliente
-    const { key: lfKeyFromCreds } = (typeof getLastFmCredentials === 'function') ? getLastFmCredentials() : { key: null };
-    const lfKey = lfKeyFromCreds || DEFAULT_LASTFM_KEY;
-    if (lfKey) {
-        try {
-            let lfUrl = null;
-            if (type === 'track') {
-                if (artist) {
-                    const lfRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=track.getinfo&artist=${encodeURIComponent(artist)}&track=${encodeURIComponent(name)}&api_key=${encodeURIComponent(lfKey)}&format=json`);
-                    if (lfRes.ok) {
-                        const lfData = await lfRes.json();
-                        lfUrl = extractLastFmImg(lfData?.track?.album?.image);
-                    }
-                }
-            } else if (type === 'album') {
-                if (artist) {
-                    const lfRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=album.getinfo&artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(name)}&api_key=${encodeURIComponent(lfKey)}&format=json`);
-                    if (lfRes.ok) {
-                        const lfData = await lfRes.json();
-                        lfUrl = extractLastFmImg(lfData?.album?.image);
-                    }
-                }
-                if (!lfUrl) {
-                    const lfSearch = await fetch(`https://ws.audioscrobbler.com/2.0/?method=album.search&album=${encodeURIComponent(name)}&api_key=${encodeURIComponent(lfKey)}&limit=1&format=json`);
-                    if (lfSearch.ok) {
-                        const lfData = await lfSearch.json();
-                        lfUrl = extractLastFmImg(lfData?.results?.albummatches?.album?.[0]?.image);
-                    }
-                }
-            } else if (type === 'artist') {
-                const lfRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=artist.getinfo&artist=${encodeURIComponent(name)}&api_key=${encodeURIComponent(lfKey)}&format=json`);
-                if (lfRes.ok) {
-                    const lfData = await lfRes.json();
-                    lfUrl = extractLastFmImg(lfData?.artist?.image);
-                }
-            }
-
-            if (lfUrl) {
-                artCache[key] = lfUrl;
+    // 2. Fallback iTunes Search API directa en cliente (reemplaza a Last.fm)
+    try {
+        const entityMap = { artist: 'musicArtist', album: 'album', track: 'song' };
+        const entity = entityMap[type] || 'song';
+        const term = artist ? `${artist} ${name}` : name;
+        const itRes = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=${entity}&limit=1`);
+        if (itRes.ok) {
+            const itData = await itRes.json();
+            const rawUrl = itData?.results?.[0]?.artworkUrl100 || itData?.results?.[0]?.artworkUrl60;
+            if (rawUrl) {
+                const hdUrl = rawUrl.replace(/\/\d+x\d+bb\./, '/600x600bb.');
+                artCache[key] = hdUrl;
                 saveArtCache();
                 const el = document.getElementById(elementId);
-                if (el) el.src = lfUrl;
-                return lfUrl;
+                if (el) el.src = hdUrl;
+                return hdUrl;
             }
-        } catch (e) {}
-    }
+        }
+    } catch (e) {}
 }
 
 function getInitialImage(item, name, artist, type) {
@@ -10176,23 +10138,18 @@ async function getTodayPlays(db) {
         await fetchLastFmDelta();
         if (Date.now() - todayPlaysCache.at > 90000) {
             try {
-                const startUTS = Math.floor(startToday.getTime() / 1000);
-                const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${encodeURIComponent(user)}&from=${startUTS}&api_key=${encodeURIComponent(key)}&limit=200&format=json`);
-                if (res.ok) {
-                    const data = await res.json();
-                    const raw = data?.recenttracks?.track || [];
-                    const list = dedupeScrobbleList((Array.isArray(raw) ? raw : [raw]).filter(t => t?.date?.uts), 45);
-                    todayPlaysCache = {
-                        day: todayKey,
-                        at: Date.now(),
-                        plays: list.map(t => ({
-                            name: t.name,
-                            artist: lastFmArtistName(t),
-                            album: t.album?.['#text'] || '',
-                            date: new Date(parseInt(t.date.uts, 10) * 1000)
-                        }))
-                    };
-                }
+                const listens = await fetchSupabaseListens({ fromIso: startToday.toISOString(), limit: 500 });
+                const dedupedList = dedupeScrobbleList(listensToLastFmTracks(listens), 45);
+                todayPlaysCache = {
+                    day: todayKey,
+                    at: Date.now(),
+                    plays: dedupedList.map(t => ({
+                        name: t.name,
+                        artist: lastFmArtistName(t),
+                        album: t.album?.['#text'] || '',
+                        date: new Date(parseInt(t.date.uts, 10) * 1000)
+                    }))
+                };
             } catch (e) {
                 console.warn('No se pudieron leer las escuchas de hoy:', e);
             }
@@ -10987,15 +10944,12 @@ async function hydrateWeeklyTopTags(topArtists, weekBuckets, targetElId) {
             artistTagMap.set(artistName, window.__weeklyTagCache[cacheKey]);
             return;
         }
-        if (!key) return;
         try {
-            const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=artist.getTopTags&artist=${encodeURIComponent(artistName)}&api_key=${encodeURIComponent(key)}&format=json`);
+            const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(artistName)}&entity=musicArtist&limit=1`);
             if (!res.ok) return;
             const data = await res.json();
-            const tags = (data?.toptags?.tag || [])
-                .map(t => (t.name || '').toLowerCase())
-                .filter(t => t && t !== 'seen live' && t.length > 1)
-                .slice(0, 3);
+            const genre = data?.results?.[0]?.primaryGenreName;
+            const tags = genre ? [genre.toLowerCase()] : [];
             window.__weeklyTagCache[cacheKey] = tags;
             artistTagMap.set(artistName, tags);
         } catch (e) {}

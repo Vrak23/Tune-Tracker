@@ -3,6 +3,11 @@ const querystring = require('querystring');
 const crypto = require('crypto');
 
 const app = express();
+app.use(express.json());
+
+const SUPABASE_URL = process.env.SUPABASE_PROJECT_URL || 'https://znbihwazambtwjwizmsn.supabase.co';
+const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const OWNER_USER_ID = process.env.LASTFM_OWNER_USER || 'Vrak_23';
 const LASTFM_API_KEY = process.env.LASTFM_API_KEY || '82a251af624ca33e3d59215313af74c2';
 const LASTFM_SHARED_SECRET = process.env.LASTFM_SHARED_SECRET;
 const LASTFM_OWNER_USER = (process.env.LASTFM_OWNER_USER || 'Vrak_23').toLowerCase();
@@ -283,51 +288,251 @@ app.get('/api/artwork', async (req, res) => {
             return res.json({ url: spImg });
         }
 
-        // 2. RESPALDO: Last.fm
-        if (type === 'artist') {
-            try {
-                const lfRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=artist.getinfo&artist=${encodeURIComponent(name)}&api_key=${LASTFM_KEY}&format=json`);
-                if (lfRes.ok) {
-                    const lfData = await lfRes.json();
-                    const lfImg = extractLastFmImg(lfData?.artist?.image);
-                    if (lfImg) return res.json({ url: lfImg });
+        // 2. RESPALDO: iTunes Search API (sin API key, reemplaza a Last.fm)
+        try {
+            const entityMap = {
+                artist: 'musicArtist',
+                album: 'album',
+                track: 'song'
+            };
+            const entity = entityMap[type] || 'song';
+            const term = artist ? `${artist} ${name}` : name;
+            const itunesRes = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=${entity}&limit=1`);
+            if (itunesRes.ok) {
+                const itunesData = await itunesRes.json();
+                const item = itunesData?.results?.[0];
+                const rawUrl = item?.artworkUrl100 || item?.artworkUrl60;
+                if (rawUrl) {
+                    const hdUrl = rawUrl.replace(/\/\d+x\d+bb\./, '/600x600bb.');
+                    return res.json({ url: hdUrl });
                 }
-            } catch (e) {}
-        } else if (type === 'album') {
-            try {
-                if (artist) {
-                    const lfRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=album.getinfo&artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(name)}&api_key=${LASTFM_KEY}&format=json`);
-                    if (lfRes.ok) {
-                        const lfData = await lfRes.json();
-                        const lfImg = extractLastFmImg(lfData?.album?.image);
-                        if (lfImg) return res.json({ url: lfImg });
-                    }
-                }
-                const lfSearch = await fetch(`https://ws.audioscrobbler.com/2.0/?method=album.search&album=${encodeURIComponent(name)}&api_key=${LASTFM_KEY}&limit=1&format=json`);
-                if (lfSearch.ok) {
-                    const lfData = await lfSearch.json();
-                    const lfImg = extractLastFmImg(lfData?.results?.albummatches?.album?.[0]?.image);
-                    if (lfImg) return res.json({ url: lfImg });
-                }
-            } catch (e) {}
-        } else {
-            // Track
-            try {
-                if (artist) {
-                    const lfRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=track.getinfo&artist=${encodeURIComponent(artist)}&track=${encodeURIComponent(name)}&api_key=${LASTFM_KEY}&format=json`);
-                    if (lfRes.ok) {
-                        const lfData = await lfRes.json();
-                        const lfImg = extractLastFmImg(lfData?.track?.album?.image);
-                        if (lfImg) return res.json({ url: lfImg });
-                    }
-                }
-            } catch (e) {}
-        }
+            }
+        } catch (e) {}
     } catch (err) {
         console.error('Error al resolver artwork:', err.message);
     }
 
     return res.json({ url: null });
+});
+
+// ============================================================================
+// MINI-LAST.FM PERSONAL: Spotify API + Supabase Sync
+// ============================================================================
+
+async function supabaseAdminFetch(path, options = {}) {
+    if (!SUPABASE_SERVICE_KEY) {
+        throw new Error('Falta configurar SUPABASE_SERVICE_ROLE_KEY en las variables de entorno.');
+    }
+    const headers = {
+        apikey: SUPABASE_SERVICE_KEY,
+        Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`,
+        'Content-Type': 'application/json',
+        ...(options.headers || {})
+    };
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+        ...options,
+        headers
+    });
+    if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`Supabase error (${res.status}): ${errText}`);
+    }
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
+}
+
+async function getOwnerSpotifyAccessToken(userId = OWNER_USER_ID) {
+    const rows = await supabaseAdminFetch(`spotitracker_tokens?user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+    const tokenRow = Array.isArray(rows) ? rows[0] : null;
+    if (!tokenRow || !tokenRow.refresh_token) {
+        throw new Error('No hay refresh_token de Spotify guardado para el dueño.');
+    }
+
+    if (tokenRow.access_token && tokenRow.expires_at) {
+        const expiresMs = new Date(tokenRow.expires_at).getTime();
+        if (expiresMs - Date.now() > 60000) {
+            return tokenRow.access_token;
+        }
+    }
+
+    const clientId = process.env.SPOTIFY_CLIENT_ID || '78c1217f07404df7b95cceb3e7cc6657';
+    const body = new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: tokenRow.refresh_token,
+        client_id: clientId
+    });
+
+    const tokenRes = await fetch('https://accounts.spotify.com/api/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+    });
+
+    if (!tokenRes.ok) {
+        const errText = await tokenRes.text();
+        throw new Error(`Error renovando token de Spotify (${tokenRes.status}): ${errText}`);
+    }
+
+    const data = await tokenRes.json();
+    const newExpiresAt = new Date(Date.now() + (data.expires_in || 3600) * 1000).toISOString();
+
+    await supabaseAdminFetch(`spotitracker_tokens?user_id=eq.${encodeURIComponent(userId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+            access_token: data.access_token,
+            refresh_token: data.refresh_token || tokenRow.refresh_token,
+            expires_at: newExpiresAt,
+            updated_at: new Date().toISOString()
+        })
+    });
+
+    return data.access_token;
+}
+
+// Guardar refresh_token de Spotify del dueño desde el frontend (OAuth PKCE)
+app.post('/api/spotify-token', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+        const { refresh_token, access_token, expires_in, user_id } = req.body || {};
+        if (!refresh_token) {
+            return res.status(400).json({ ok: false, error: 'Falta refresh_token' });
+        }
+        const targetUser = user_id || OWNER_USER_ID;
+        const expiresAt = expires_in
+            ? new Date(Date.now() + Number(expires_in) * 1000).toISOString()
+            : null;
+
+        await supabaseAdminFetch('spotitracker_tokens?on_conflict=user_id', {
+            method: 'POST',
+            headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+            body: JSON.stringify({
+                user_id: targetUser,
+                refresh_token,
+                access_token: access_token || null,
+                expires_at: expiresAt,
+                updated_at: new Date().toISOString()
+            })
+        });
+
+        return res.json({ ok: true });
+    } catch (err) {
+        console.error('Error guardando token de Spotify:', err.message);
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+// Sincronizar las últimas 50 reproducciones de Spotify hacia Supabase
+async function syncSpotifyRecentlyPlayed(userId = OWNER_USER_ID) {
+    const accessToken = await getOwnerSpotifyAccessToken(userId);
+    const spRes = await fetch('https://api.spotify.com/v1/me/player/recently-played?limit=50', {
+        headers: { Authorization: `Bearer ${accessToken}` }
+    });
+
+    if (!spRes.ok) {
+        const errText = await spRes.text();
+        throw new Error(`Spotify recently-played error (${spRes.status}): ${errText}`);
+    }
+
+    const spData = await spRes.json();
+    const items = Array.isArray(spData.items) ? spData.items : [];
+    if (items.length === 0) {
+        return { ok: true, fetched: 0, synced_at: new Date().toISOString() };
+    }
+
+    const rows = items.map(item => {
+        const track = item.track || {};
+        const artists = Array.isArray(track.artists) ? track.artists.map(a => a.name).join(', ') : '';
+        const images = track.album?.images || [];
+        return {
+            user_id: userId,
+            played_at: item.played_at,
+            track_name: track.name || 'Desconocido',
+            artist_name: artists || 'Desconocido',
+            album_name: track.album?.name || null,
+            duration_ms: track.duration_ms || 0,
+            spotify_track_id: track.id || null,
+            image_url: images[0]?.url || null
+        };
+    });
+
+    await supabaseAdminFetch('spotitracker_listens?on_conflict=user_id,played_at', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+        body: JSON.stringify(rows)
+    });
+
+    return { ok: true, fetched: rows.length, synced_at: new Date().toISOString() };
+}
+
+app.all('/api/spotify-sync', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+        const result = await syncSpotifyRecentlyPlayed(OWNER_USER_ID);
+        return res.json(result);
+    } catch (err) {
+        console.error('Error en /api/spotify-sync:', err.message);
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+// Sonando ahora en vivo desde Spotify (para Dynamic Island)
+app.get('/api/spotify-now-playing', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+        const accessToken = await getOwnerSpotifyAccessToken(OWNER_USER_ID);
+        const cpRes = await fetch('https://api.spotify.com/v1/me/player/currently-playing', {
+            headers: { Authorization: `Bearer ${accessToken}` }
+        });
+
+        if (cpRes.status === 200) {
+            const cpData = await cpRes.json();
+            if (cpData && cpData.item) {
+                const track = cpData.item;
+                const artists = Array.isArray(track.artists) ? track.artists.map(a => a.name).join(', ') : '';
+                return res.json({
+                    isPlaying: Boolean(cpData.is_playing),
+                    track_name: track.name,
+                    artist_name: artists,
+                    album_name: track.album?.name || '',
+                    image_url: track.album?.images?.[0]?.url || null,
+                    duration_ms: track.duration_ms || 0,
+                    progress_ms: cpData.progress_ms || 0,
+                    spotify_track_id: track.id || null,
+                    played_at: new Date().toISOString()
+                });
+            }
+        }
+
+        // Fallback: última canción reproducida
+        const rpRes = await fetch('https://api.spotify.com/v1/me/player/recently-played?limit=1', {
+            headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        if (rpRes.ok) {
+            const rpData = await rpRes.json();
+            const last = rpData?.items?.[0];
+            if (last && last.track) {
+                const track = last.track;
+                const artists = Array.isArray(track.artists) ? track.artists.map(a => a.name).join(', ') : '';
+                return res.json({
+                    isPlaying: false,
+                    track_name: track.name,
+                    artist_name: artists,
+                    album_name: track.album?.name || '',
+                    image_url: track.album?.images?.[0]?.url || null,
+                    duration_ms: track.duration_ms || 0,
+                    progress_ms: 0,
+                    spotify_track_id: track.id || null,
+                    played_at: last.played_at
+                });
+            }
+        }
+
+        return res.json({ isPlaying: false });
+    } catch (err) {
+        console.error('Error en /api/spotify-now-playing:', err.message);
+        return res.status(500).json({ isPlaying: false, error: err.message });
+    }
 });
 
 module.exports = app;

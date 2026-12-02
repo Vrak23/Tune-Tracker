@@ -1,0 +1,19 @@
+name: Spotify Auto Sync
+
+on:
+  schedule:
+    # Cada 20 minutos para superar el límite de 50 canciones de Spotify
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Tune-Tracker Spotify Sync
+        run: |
+          if [ -z "${{ secrets.TUNE_TRACKER_URL }}" ]; then
+            echo "Falta configurar el secret TUNE_TRACKER_URL (ej. https://tu-app.vercel.app)"
+            exit 1
+          fi
+          curl -fsS "${{ secrets.TUNE_TRACKER_URL }}/api/spotify-sync"
