@@ -258,7 +258,7 @@ async function searchSpotifyArtwork(type, name, artist) {
     return null;
 }
 
-// Endpoint universal de carátulas y fotos de artistas (Exclusivo Spotify sin login + Last.fm + CDN cache)
+// Endpoint universal de carátulas y fotos de artistas (Spotify sin login + respaldo iTunes + CDN cache)
 app.get('/api/artwork', async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     const { type, name, artist } = req.query;
@@ -266,20 +266,6 @@ app.get('/api/artwork', async (req, res) => {
     const maxAge = type === 'artist' ? 86400 : 604800;
     res.setHeader('Cache-Control', `s-maxage=${maxAge}, stale-while-revalidate=86400`);
     if (!name) return res.status(400).json({ url: null });
-
-    const LASTFM_KEY = process.env.LASTFM_API_KEY || '82a251af624ca33e3d59215313af74c2';
-
-    const extractLastFmImg = (images) => {
-        if (!Array.isArray(images) || images.length === 0) return null;
-        const rev = [...images].reverse();
-        for (const img of rev) {
-            const url = img?.['#text'];
-            if (url && typeof url === 'string' && url.startsWith('http') && !url.includes('2a96cbd8b46e442fc41c2b86b821562f.png')) {
-                return url;
-            }
-        }
-        return null;
-    };
 
     try {
         // 1. PRIORIDAD: Spotify oficial (HD 640x640 y fotos de artista sin requerir login de usuario)

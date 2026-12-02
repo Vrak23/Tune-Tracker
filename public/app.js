@@ -4,7 +4,6 @@
 // ----------------------------------------------------
 let firebaseApp = null;
 let firestoreDb = null;
-let firebaseMessaging = null;
 let isFirestoreBlocked = false;
 
 async function initFirebase() {
@@ -27,9 +26,6 @@ async function initFirebase() {
         }
         firebaseApp = firebase.initializeApp(cfg);
         if (firebase.firestore) firestoreDb = firebase.firestore();
-        if (firebase.messaging && firebase.messaging.isSupported()) {
-            firebaseMessaging = firebase.messaging();
-        }
         console.log('Firebase inicializado correctamente');
     } catch (e) {
         console.warn('Firebase init:', e);
@@ -2609,29 +2605,6 @@ function handleTimePeriodChange(val) {
     loadStats();
 }
 
-function applyCustomDateRange() {
-    let from = inputDateFrom?.value || '2019-05-01';
-    let to = inputDateTo?.value;
-
-    if (!to) {
-        const todayStr = new Date().toISOString().split('T')[0];
-        to = todayStr > '2026-12-31' ? '2026-12-31' : todayStr;
-        if (inputDateTo) inputDateTo.value = to;
-    }
-
-    if (from > to) {
-        const tmp = from;
-        from = to;
-        to = tmp;
-        if (inputDateFrom) inputDateFrom.value = from;
-        if (inputDateTo) inputDateTo.value = to;
-    }
-
-    currentRange = `dates_${from}_to_${to}`;
-    updateStatStrip();
-    loadStats();
-}
-
 function getRangeTopData(activeDb, fromDateStr, toDateStr) {
     if (!activeDb || !activeDb.yearlyTops) return null;
 
@@ -4014,18 +3987,6 @@ async function createSpotifyPlaylistWithDetails(payload) {
     throw new Error(detailMessage);
 }
 
-async function fetchUserProfile() {
-    const data = await spotifyFetch('me');
-    if (!data) return false;
-    userProfileData = data;
-    if (drawerUserName) drawerUserName.textContent = data.display_name || 'Usuario';
-    if (drawerUserFollowers) drawerUserFollowers.textContent = `${data.followers ? formatNumber(data.followers.total) : 0} seguidores en Spotify`;
-    const avatarUrl = data.images && data.images.length > 0 ? data.images[0].url : null;
-    if (userImg) userImg.src = avatarUrl || DEFAULT_AVATAR_SVG;
-    if (drawerUserImg) drawerUserImg.src = avatarUrl || DEFAULT_AVATAR_SVG;
-    return true;
-}
-
 async function syncUserProfile() {
     if (isDemoMode()) {
         if (drawerUserName) drawerUserName.textContent = 'Modo Demo';
@@ -5352,27 +5313,6 @@ function getImageFromItem(item) {
     const key = `${itemType}::${normalizeKey(item.name)}::${normalizeKey(artistName)}`;
     if (artCache[key] && typeof artCache[key] === 'string' && artCache[key].includes('scdn.co')) return artCache[key];
     return getInitialImage(item, item.name, artistName, itemType);
-}
-
-function buildPodiumCardHtml(type, index, name, subtitle, playcount, imgId, initialImg, isCircle = false, pct = 100) {
-    const rankNum = index + 1;
-    const medalIcon = rankNum === 1 ? '<i class="fa-solid fa-crown text-warning"></i> #1' : (rankNum === 2 ? '<i class="fa-solid fa-medal text-info"></i> #2' : '<i class="fa-solid fa-award" style="color:#c084fc;"></i> #3');
-    const badgeColor = rankNum === 1 ? 'rgba(251, 191, 36, 0.2)' : (rankNum === 2 ? 'rgba(56, 189, 248, 0.2)' : 'rgba(192, 132, 252, 0.2)');
-    const textColor = rankNum === 1 ? '#fbbf24' : (rankNum === 2 ? '#38bdf8' : '#c084fc');
-    return `
-        <div class="podium-card podium-${rankNum} position-relative overflow-hidden" onclick="showItemStats('${type}', '${escapeJsStr(name)}', '${escapeJsStr(type === 'artist' ? '' : subtitle)}')">
-            <div class="chartlist-row-bar" style="width: ${pct}%; opacity: 0.35;"></div>
-            <img id="${imgId}" src="${initialImg}" class="podium-cover ${isCircle ? 'rounded-circle' : ''}" alt="Cover" onerror="safeImgError(this)" style="position: relative; z-index: 1;">
-            <div class="overflow-hidden flex-grow-1" style="min-width: 0; position: relative; z-index: 1;">
-                <div class="d-flex align-items-center justify-content-between gap-1 mb-1">
-                    <span class="badge rounded-pill fw-bold" style="background: ${badgeColor}; color: ${textColor}; font-size: 0.65rem;">${medalIcon}</span>
-                    <span class="badge-scrobble" style="font-size: 0.66rem;"><i class="fa-solid fa-headphones"></i>${playcount}</span>
-                </div>
-                <div class="fw-bold text-truncate text-white" style="font-size: 0.90rem;" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
-                <small class="text-secondary text-truncate d-block" style="font-size: 0.74rem;">${escapeHtml(subtitle)}</small>
-            </div>
-        </div>
-    `;
 }
 
 function renderTracks(tracks) {
@@ -7872,22 +7812,6 @@ function getCuratorTrackStagePlays(track, targetYear, targetHalf) {
         if (track.months[m]) count += track.months[m];
     }
     return count;
-}
-
-function getCuratorTrackPriorStageMax(t, currentYearNum, currentHalf) {
-    let maxPlays = 0;
-    for (let y = 2018; y <= currentYearNum; y++) {
-        for (const h of ['1', '2']) {
-            if (y === currentYearNum && h === currentHalf) {
-                return maxPlays;
-            }
-            const stagePlays = getCuratorTrackStagePlays(t, y, h);
-            if (stagePlays > maxPlays) {
-                maxPlays = stagePlays;
-            }
-        }
-    }
-    return maxPlays;
 }
 
 async function loadCuratorCandidates(autoSelect = true, preserveSelected = false) {
@@ -10685,11 +10609,6 @@ function getMondayStart(date = new Date()) {
     result.setHours(0, 0, 0, 0);
     result.setDate(result.getDate() + diff);
     return result;
-}
-
-function getIsoWeekKey(date) {
-    const monday = getMondayStart(date);
-    return monday.toISOString().slice(0, 10);
 }
 
 function getAnalysisTrackArtist(track) {
