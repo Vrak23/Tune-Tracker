@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tunetracker-v121';
+const CACHE_NAME = 'tunetracker-v122';
 const STATIC_ASSETS = [
   '/',
   '/tops',
@@ -7,6 +7,7 @@ const STATIC_ASSETS = [
   '/progreso',
   '/index.html',
   '/styles.css',
+  '/live-scrobble.js',
   '/app.js',
   '/logo.svg',
   '/manifest.json',
@@ -56,8 +57,8 @@ self.addEventListener('notificationclick', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Ignorar peticiones a APIs externas de Spotify, Last.fm, endpoints /api/ o no GET
-  if (event.request.method !== 'GET' || url.origin.includes('spotify.com') || url.origin.includes('audioscrobbler.com') || url.pathname.startsWith('/api/')) {
+  // Ignorar peticiones a APIs externas de Spotify, Last.fm, Supabase, endpoints /api/ o no GET
+  if (event.request.method !== 'GET' || url.origin.includes('spotify.com') || url.origin.includes('audioscrobbler.com') || url.origin.includes('supabase.co') || url.pathname.startsWith('/api/')) {
     return;
   }
 

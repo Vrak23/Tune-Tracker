@@ -68,29 +68,43 @@ async function syncSpotifyRefreshTokenToBackend(refreshToken, accessTokenVal, ex
     }
 }
 
+let _spotifySyncInFlight = null;
+
 async function triggerSpotifySync(force = false) {
     const now = Date.now();
     if (!force && now - _lastSpotifySyncAt < 90000) return;
-    _lastSpotifySyncAt = now;
-    try {
-        await fetch('/api/spotify-sync', { method: 'POST' });
-    } catch (e) {
-        console.warn('Error en sync de Spotify:', e);
-    }
+    if (_spotifySyncInFlight) return _spotifySyncInFlight;
+
+    _spotifySyncInFlight = (async () => {
+        try {
+            const res = await fetch('/api/spotify-sync', { method: 'POST', cache: 'no-store' });
+            if (res.ok) {
+                _lastSpotifySyncAt = Date.now();
+            }
+        } catch (e) {
+            console.warn('Error en sync de Spotify:', e);
+        } finally {
+            _spotifySyncInFlight = null;
+        }
+    })();
+
+    return _spotifySyncInFlight;
 }
 
-async function fetchSupabaseListens({ fromIso = null, toIso = null, limit = 1000, userId = SPOTIFY_OWNER_USER_ID } = {}) {
+async function fetchSupabaseListens({ fromIso = null, toIso = null, limit = 1000, offset = 0, userId = SPOTIFY_OWNER_USER_ID } = {}) {
     const params = new URLSearchParams({
         select: 'played_at,track_name,artist_name,album_name,duration_ms,spotify_track_id,image_url',
         user_id: `eq.${userId}`,
         order: 'played_at.desc',
-        limit: String(limit)
+        limit: String(limit),
+        offset: String(offset)
     });
     let url = `${SUPABASE_LISTENS_URL}?${params.toString()}`;
     if (fromIso) url += `&played_at=gte.${encodeURIComponent(fromIso)}`;
     if (toIso) url += `&played_at=lte.${encodeURIComponent(toIso)}`;
 
     const res = await fetch(url, {
+        cache: 'no-store',
         headers: {
             apikey: SUPABASE_ANON_KEY,
             Authorization: `Bearer ${SUPABASE_ANON_KEY}`
@@ -99,6 +113,22 @@ async function fetchSupabaseListens({ fromIso = null, toIso = null, limit = 1000
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? data : [];
+}
+
+async function fetchSupabaseListensSince(fromIso, maxPages = 5) {
+    const all = [];
+    const pageSize = 1000;
+    for (let page = 0; page < maxPages; page++) {
+        const batch = await fetchSupabaseListens({
+            fromIso,
+            limit: pageSize,
+            offset: page * pageSize
+        });
+        if (batch.length === 0) break;
+        all.push(...batch);
+        if (batch.length < pageSize) break;
+    }
+    return all;
 }
 
 function listensToLastFmTracks(listens) {
@@ -2443,7 +2473,10 @@ let lastFmDeltaInFlight = null;
 
 async function fetchLastFmDelta(force = false) {
     if (hasFetchedLastFmDelta && !force) return lastFmRecentDelta;
-    if (lastFmDeltaInFlight && !force) return lastFmDeltaInFlight;
+    if (lastFmDeltaInFlight) {
+        if (!force) return lastFmDeltaInFlight;
+        try { await lastFmDeltaInFlight; } catch (_) {}
+    }
     if (isDemoMode() || !getCurrentAuthUser()) return lastFmRecentDelta;
 
     const run = (async () => {
@@ -2456,22 +2489,20 @@ async function fetchLastFmDelta(force = false) {
                 });
             }
 
-            const cutoffUTS = (maxUTS > 0) ? Math.max(0, maxUTS - 60) : Math.floor(new Date('2026-10-14T21:59:34Z').getTime() / 1000);
+            const baseCutoffUTS = Math.floor(new Date('2026-10-14T21:59:34Z').getTime() / 1000);
+            const cutoffUTS = (maxUTS > 0) ? Math.max(baseCutoffUTS, maxUTS - 3600) : baseCutoffUTS;
             await triggerSpotifySync(force);
-            const listens = await fetchSupabaseListens({
-                fromIso: new Date(cutoffUTS * 1000).toISOString(),
-                limit: 1000
-            });
+            const fromIso = new Date(cutoffUTS * 1000).toISOString();
+            const listens = (maxUTS > 0)
+                ? await fetchSupabaseListens({ fromIso, limit: 1000 })
+                : await fetchSupabaseListensSince(fromIso, 5);
             const newTracks = listensToLastFmTracks(listens);
-            const ok = true;
 
-            if (ok) {
-                lastFmRecentDelta = dedupeScrobbleList([...(lastFmRecentDelta || []), ...newTracks], 45);
-                hasFetchedLastFmDelta = true;
-                try {
-                    localStorage.setItem('tunetracker_delta_cache', JSON.stringify(lastFmRecentDelta));
-                } catch (e) {}
-            }
+            lastFmRecentDelta = dedupeScrobbleList([...(lastFmRecentDelta || []), ...newTracks], 45);
+            hasFetchedLastFmDelta = true;
+            try {
+                localStorage.setItem('tunetracker_delta_cache', JSON.stringify(lastFmRecentDelta));
+            } catch (e) {}
         } catch (e) {
             console.warn('Error al consultar delta de Last.fm:', e);
         } finally {
@@ -2480,7 +2511,7 @@ async function fetchLastFmDelta(force = false) {
         return lastFmRecentDelta;
     })();
 
-    if (!force) lastFmDeltaInFlight = run;
+    lastFmDeltaInFlight = run;
     return run;
 }
 
@@ -3852,6 +3883,9 @@ async function refreshAccessToken() {
                 localStorage.setItem('spotify_access_token', accessToken);
                 if (data.refresh_token) {
                     localStorage.setItem('spotify_refresh_token', data.refresh_token);
+                    if (isAppOwner()) {
+                        syncSpotifyRefreshTokenToBackend(data.refresh_token, data.access_token, data.expires_in);
+                    }
                 }
                 const expiresAt = Date.now() + ((data.expires_in || 3600) * 1000);
                 localStorage.setItem('spotify_token_expires_at', String(expiresAt));
@@ -4014,35 +4048,50 @@ async function syncUserProfile() {
 // EN VIVO: DETECCIÓN DE REPRODUCCIÓN ACTUAL
 // ----------------------------------------------------
 let currentlyPlayingTimer = null;
+let _currentlyPlayingInFlight = false;
 let lastPlayingTrackKey = null;
-let lastPlayingSongKey = null;
-let lastPlayingProgressMs = 0;
-let lastPlayingTrackData = null;
-let lastPlayingPollAt = 0;
+let livePlaybackState = window.TuneTrackerLive
+    ? window.TuneTrackerLive.createInitialPlaybackState()
+    : { activeTrack: null, lastPollAt: 0, lastSeenFinishedUts: null };
 let currentLiveNowPlayingTrack = null;
 let liveSyncDelayTimer = null;
 let lastFmPlayingFailureCount = 0;
 let lastFmPlayingCooldownUntil = 0;
+let catalogNeedsRefresh = false;
 
 async function recordLiveSpotifyScrobble(trackPayload) {
-    if (!trackPayload || !trackPayload.track_name || !trackPayload.artist_name) return;
+    if (!isAppOwner()) return null;
+    if (!trackPayload || !trackPayload.track_name || !trackPayload.artist_name) return null;
     try {
-        await fetch('/api/spotify-scrobble', {
+        const res = await fetch('/api/spotify-scrobble', {
             method: 'POST',
+            cache: 'no-store',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 ...trackPayload,
-                played_at: new Date().toISOString()
+                played_at: trackPayload.played_at || new Date().toISOString()
             })
         });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data?.row) {
+            const added = listensToLastFmTracks([data.row]);
+            lastFmRecentDelta = dedupeScrobbleList([...(lastFmRecentDelta || []), ...added], 45);
+            try {
+                localStorage.setItem('tunetracker_delta_cache', JSON.stringify(lastFmRecentDelta));
+            } catch (_) {}
+        }
+        return data;
     } catch (e) {
         console.warn('No se pudo registrar scrobble en vivo:', e);
+        return null;
     }
 }
 
 async function fetchCurrentlyPlaying() {
     if (!navigator.onLine) return;
     if (Date.now() < lastFmPlayingCooldownUntil) return;
+    if (_currentlyPlayingInFlight) return;
 
     if (isDemoMode()) {
         if (currentlyPlayingContainer) {
@@ -4086,149 +4135,129 @@ async function fetchCurrentlyPlaying() {
     if (currentlyPlayingContainer) {
         currentlyPlayingContainer.classList.remove('d-none');
     }
+
+    _currentlyPlayingInFlight = true;
     try {
-            const spRes = await fetch('/api/spotify-now-playing');
-            if (!spRes.ok) {
-                lastFmPlayingFailureCount++;
-                const delay = Math.min(30000 * Math.pow(2, Math.min(lastFmPlayingFailureCount - 1, 3)), 300000);
-                lastFmPlayingCooldownUntil = Date.now() + delay;
+        const spRes = await fetch('/api/spotify-now-playing', { cache: 'no-store' });
+        if (!spRes.ok) {
+            lastFmPlayingFailureCount++;
+            const delay = Math.min(30000 * Math.pow(2, Math.min(lastFmPlayingFailureCount - 1, 3)), 300000);
+            lastFmPlayingCooldownUntil = Date.now() + delay;
+            return;
+        }
+        lastFmPlayingFailureCount = 0;
+        lastFmPlayingCooldownUntil = 0;
+
+        const spData = await spRes.json();
+        const isPlaying = Boolean(spData?.isPlaying);
+        const nowMs = Date.now();
+
+        const todayK = localDateKey();
+        let dayChanged = false;
+        if (lastLiveDayKey === null) lastLiveDayKey = todayK;
+        else if (lastLiveDayKey !== todayK) { lastLiveDayKey = todayK; dayChanged = true; }
+
+        let evaluation = null;
+        if (window.TuneTrackerLive) {
+            evaluation = window.TuneTrackerLive.evaluateLivePlaybackPoll(livePlaybackState, spData, nowMs);
+            livePlaybackState = evaluation.nextState;
+            lastSeenScrobbleUts = livePlaybackState.lastSeenFinishedUts;
+        }
+
+        const firstTrack = spData?.track_name ? {
+            name: spData.track_name,
+            artist: { '#text': spData.artist_name || '', name: spData.artist_name || '' },
+            album: { '#text': spData.album_name || '', name: spData.album_name || '' },
+            image: spData.image_url ? [{ '#text': spData.image_url, size: 'extralarge' }] : [],
+            ...(!isPlaying && spData.source === 'recently-played' && spData?.played_at
+                ? { date: { uts: String(Math.floor(new Date(spData.played_at).getTime() / 1000)), '#text': spData.played_at } }
+                : {}),
+            '@attr': isPlaying ? { nowplaying: 'true' } : undefined
+        } : null;
+
+        currentLiveNowPlayingTrack = isPlaying && firstTrack ? firstTrack : null;
+
+        if (evaluation?.scrobbleToRecord) {
+            if (liveSyncDelayTimer) {
+                clearTimeout(liveSyncDelayTimer);
+                liveSyncDelayTimer = null;
+            }
+            recordLiveSpotifyScrobble(evaluation.scrobbleToRecord).then(() => {
+                refreshLiveData();
+            });
+        } else if (evaluation?.finishedUtsChanged || dayChanged) {
+            if (liveSyncDelayTimer) {
+                clearTimeout(liveSyncDelayTimer);
+                liveSyncDelayTimer = null;
+            }
+            refreshLiveData();
+        } else if (evaluation?.shouldDelayedSync) {
+            if (liveSyncDelayTimer) clearTimeout(liveSyncDelayTimer);
+            liveSyncDelayTimer = setTimeout(() => {
+                liveSyncDelayTimer = null;
+                refreshLiveData();
+            }, 6000);
+        }
+
+        if (firstTrack) {
+            const trackName = firstTrack.name || '';
+            const artistName = firstTrack.artist ? (firstTrack.artist['#text'] || firstTrack.artist.name) : '';
+            const trackKey = `${trackName}:::${artistName}:::${isPlaying ? 'live' : 'recent'}`;
+
+            if (trackKey === lastPlayingTrackKey && currentlyPlayingContainer && currentlyPlayingContainer.innerHTML.trim() !== '') {
                 return;
             }
-            lastFmPlayingFailureCount = 0;
-            lastFmPlayingCooldownUntil = 0;
+            lastPlayingTrackKey = trackKey;
 
-            const spData = await spRes.json();
-            const isPlaying = Boolean(spData?.isPlaying);
-            const playedAtUts = (!isPlaying && spData?.played_at)
-                ? String(Math.floor(new Date(spData.played_at).getTime() / 1000))
-                : null;
-            const firstTrack = spData?.track_name ? {
-                name: spData.track_name,
-                artist: { '#text': spData.artist_name || '', name: spData.artist_name || '' },
-                album: { '#text': spData.album_name || '', name: spData.album_name || '' },
-                image: spData.image_url ? [{ '#text': spData.image_url, size: 'extralarge' }] : [],
-                ...(playedAtUts ? { date: { uts: playedAtUts, '#text': spData.played_at } } : {}),
-                '@attr': isPlaying ? { nowplaying: 'true' } : undefined
-            } : null;
+            const artKey = `track::${normalizeKey(trackName)}::${normalizeKey(artistName)}`;
+            const lfCover = extractLastFmImg(firstTrack.image);
+            if (lfCover && !artCache[artKey]) {
+                artCache[artKey] = lfCover;
+                saveArtCache();
+            }
+            const cover = artCache[artKey] || lfCover || FALLBACK_ART_SVG;
 
-            currentLiveNowPlayingTrack = isPlaying && firstTrack ? firstTrack : null;
-
-            if (firstTrack) {
-                const trackName = firstTrack.name || '';
-                const artistName = firstTrack.artist ? (firstTrack.artist['#text'] || firstTrack.artist.name) : '';
-                const songKey = `${trackName}:::${artistName}`;
-                const progressMs = Number(spData?.progress_ms || 0);
-
-                if (isPlaying) {
-                    const songChanged = lastPlayingSongKey !== null && lastPlayingSongKey !== songKey;
-                    const songRepeated = lastPlayingSongKey === songKey && lastPlayingProgressMs > 30000 && progressMs < 20000;
-                    if ((songChanged || songRepeated) && lastPlayingTrackData) {
-                        const prevTrack = lastPlayingTrackData;
-                        const effectiveProgress = prevTrack.progress_ms + Math.min(10000, Date.now() - lastPlayingPollAt);
-                        if (effectiveProgress >= 30000) {
-                            recordLiveSpotifyScrobble(prevTrack).then(() => refreshLiveData());
-                        } else {
-                            if (liveSyncDelayTimer) clearTimeout(liveSyncDelayTimer);
-                            liveSyncDelayTimer = setTimeout(() => {
-                                liveSyncDelayTimer = null;
-                                refreshLiveData();
-                            }, 2500);
-                        }
-                        if (currentActiveView === 'catalog' && currentType === 'recent') {
-                            loadStats(true);
-                        }
-                    }
-                    lastPlayingSongKey = songKey;
-                    lastPlayingProgressMs = progressMs;
-                    lastPlayingTrackData = {
-                        track_name: trackName,
-                        artist_name: artistName,
-                        album_name: spData.album_name || '',
-                        duration_ms: Number(spData.duration_ms || 0),
-                        spotify_track_id: spData.spotify_track_id || null,
-                        image_url: spData.image_url || null,
-                        progress_ms: progressMs
-                    };
-                    lastPlayingPollAt = Date.now();
-                } else {
-                    if (lastPlayingTrackData) {
-                        const prevTrack = lastPlayingTrackData;
-                        const effectiveProgress = prevTrack.progress_ms + Math.min(10000, Date.now() - lastPlayingPollAt);
-                        lastPlayingTrackData = null;
-                        if (effectiveProgress >= 30000) {
-                            recordLiveSpotifyScrobble(prevTrack).then(() => refreshLiveData());
-                        }
-                    }
-                    if (lastPlayingSongKey !== null && lastSeenScrobbleUts === null && playedAtUts) {
-                        lastSeenScrobbleUts = '0';
-                    }
-                    lastPlayingSongKey = null;
-                    lastPlayingProgressMs = 0;
-                }
-
-                const lastFinishedUts = spData?.last_played_at
-                    ? String(Math.floor(new Date(spData.last_played_at).getTime() / 1000))
-                    : null;
-                const checkTracks = [firstTrack];
-                if (lastFinishedUts) {
-                    checkTracks.push({ date: { uts: lastFinishedUts, '#text': spData.last_played_at } });
-                }
-                handleLiveScrobbleCheck(checkTracks);
-
-                const trackKey = `${trackName}:::${artistName}:::${isPlaying ? 'live' : 'recent'}`;
-
-                if (trackKey === lastPlayingTrackKey && currentlyPlayingContainer && currentlyPlayingContainer.innerHTML.trim() !== '') {
-                    return;
-                }
-                lastPlayingTrackKey = trackKey;
-
-                const artKey = `track::${normalizeKey(trackName)}::${normalizeKey(artistName)}`;
-                const lfCover = extractLastFmImg(firstTrack.image);
-                if (lfCover && !artCache[artKey]) {
-                    artCache[artKey] = lfCover;
-                    saveArtCache();
-                }
-                const cover = artCache[artKey] || lfCover || FALLBACK_ART_SVG;
-
-                if (currentlyPlayingContainer) {
-                    currentlyPlayingContainer.innerHTML = `
-                        <div class="dynamic-island" onclick="showItemStats('track', '${escapeJsStr(trackName)}', '${escapeJsStr(artistName)}')" title="Toca para ver las estadísticas e historial de esta canción">
-                            <img id="dynamic-island-cover" src="${cover}" class="dynamic-island-art" alt="Cover" onerror="safeImgError(this)">
-                            <div class="overflow-hidden text-start" style="max-width: 300px;">
-                                <div class="d-flex align-items-center gap-1.5">
-                                    <span style="font-size: 0.66rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: ${isPlaying ? '#30d158' : '#a1a1aa'};">
-                                        ${isPlaying ? '● EN REPRODUCCIÓN' : 'ÚLTIMA ESCUCHA'}
-                                    </span>
-                                </div>
-                                <div class="fw-bold text-truncate text-white" style="font-size: 0.94rem; line-height: 1.25;">${escapeHtml(trackName)}</div>
-                                <small class="text-secondary text-truncate d-block" style="font-size: 0.78rem;">${escapeHtml(artistName)}</small>
-                            </div>
-                            ${isPlaying ? `
-                                <div class="island-eq ms-2" title="Sonando en vivo">
-                                    <span></span><span></span><span></span><span></span>
-                                </div>
-                            ` : `
-                                <span class="badge rounded-pill ms-1" style="background: rgba(255,255,255,0.08); color: #a1a1aa; font-size: 0.68rem;">
-                                    <i class="fa-solid fa-chart-simple me-1 text-info"></i>Stats
+            if (currentlyPlayingContainer) {
+                currentlyPlayingContainer.innerHTML = `
+                    <div class="dynamic-island" onclick="showItemStats('track', '${escapeJsStr(trackName)}', '${escapeJsStr(artistName)}')" title="Toca para ver las estadísticas e historial de esta canción">
+                        <img id="dynamic-island-cover" src="${cover}" class="dynamic-island-art" alt="Cover" onerror="safeImgError(this)">
+                        <div class="overflow-hidden text-start" style="max-width: 300px;">
+                            <div class="d-flex align-items-center gap-1.5">
+                                <span style="font-size: 0.66rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: ${isPlaying ? '#30d158' : '#a1a1aa'};">
+                                    ${isPlaying ? '● EN REPRODUCCIÓN' : 'ÚLTIMA ESCUCHA'}
                                 </span>
-                            `}
+                            </div>
+                            <div class="fw-bold text-truncate text-white" style="font-size: 0.94rem; line-height: 1.25;">${escapeHtml(trackName)}</div>
+                            <small class="text-secondary text-truncate d-block" style="font-size: 0.78rem;">${escapeHtml(artistName)}</small>
                         </div>
-                    `;
-                    if (!artCache[artKey]) {
-                        resolveSpotifyArtwork(trackName, artistName, 'track', 'dynamic-island-cover');
-                    }
+                        ${isPlaying ? `
+                            <div class="island-eq ms-2" title="Sonando en vivo">
+                                <span></span><span></span><span></span><span></span>
+                            </div>
+                        ` : `
+                            <span class="badge rounded-pill ms-1" style="background: rgba(255,255,255,0.08); color: #a1a1aa; font-size: 0.68rem;">
+                                <i class="fa-solid fa-chart-simple me-1 text-info"></i>Stats
+                            </span>
+                        `}
+                    </div>
+                `;
+                if (!artCache[artKey]) {
+                    resolveSpotifyArtwork(trackName, artistName, 'track', 'dynamic-island-cover');
                 }
-                return;
             }
+        }
     } catch (e) {
         lastFmPlayingFailureCount++;
         lastFmPlayingCooldownUntil = Date.now() + 30000;
+    } finally {
+        _currentlyPlayingInFlight = false;
     }
 }
 
 // Detecta scrobbles nuevos y refresca home, listados y modales sin recargar la página
 let lastSeenScrobbleUts = null;
 let liveRefreshRunning = false;
+let liveRefreshPending = false;
 let lastLiveDayKey = null;
 function handleLiveScrobbleCheck(rawTracks) {
     const todayK = localDateKey();
@@ -4245,7 +4274,10 @@ function handleLiveScrobbleCheck(rawTracks) {
 }
 
 async function refreshLiveData() {
-    if (liveRefreshRunning) return;
+    if (liveRefreshRunning) {
+        liveRefreshPending = true;
+        return;
+    }
     liveRefreshRunning = true;
     try {
         await fetchLastFmDelta(true);
@@ -4253,9 +4285,14 @@ async function refreshLiveData() {
         try { updateStatStrip(); } catch (e) {}
         const db = await getActiveDatabase();
         if (db) { try { checkArtistMilestones(db); } catch (e) {} }
-        if (currentActiveView === 'catalog') await loadStats(true);
-        else if (currentActiveView === 'home') await refreshHomeView();
-        else if (currentActiveView === 'profile') renderProfileSection();
+        if (currentActiveView === 'catalog') {
+            catalogNeedsRefresh = false;
+            await loadStats(true);
+        } else {
+            catalogNeedsRefresh = true;
+            if (currentActiveView === 'home') await refreshHomeView();
+            else if (currentActiveView === 'profile') renderProfileSection();
+        }
         try { refreshEngagement(); } catch (e) {}
         const modalEl = document.getElementById('itemStatsModal');
         if (modalEl && modalEl.classList.contains('show') && currentOpenStats) {
@@ -4265,6 +4302,10 @@ async function refreshLiveData() {
         console.warn('Error en actualización en vivo:', e);
     } finally {
         liveRefreshRunning = false;
+        if (liveRefreshPending) {
+            liveRefreshPending = false;
+            refreshLiveData();
+        }
     }
 }
 window.refreshLiveData = refreshLiveData;
@@ -4273,7 +4314,7 @@ function startCurrentlyPlayingPolling() {
     fetchCurrentlyPlaying();
     currentlyPlayingTimer = setInterval(() => {
         if (document.visibilityState === 'visible') fetchCurrentlyPlaying();
-    }, 15000);
+    }, 10000);
 
     if (!window.__tuneTrackerPlayingListenersBound) {
         document.addEventListener('visibilitychange', () => {
@@ -10653,7 +10694,11 @@ function switchAppView(viewName, options = {}) {
             refreshHomeView();
         } else if (viewName === 'catalog') {
             if (!currentLoadedItems || currentLoadedItems.length === 0) {
+                catalogNeedsRefresh = false;
                 loadStats();
+            } else if (catalogNeedsRefresh || currentType === 'recent') {
+                catalogNeedsRefresh = false;
+                loadStats(true);
             }
         } else if (viewName === 'hub') {
             renderAnalysisOverview();

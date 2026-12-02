@@ -2,8 +2,8 @@ name: Spotify Auto Sync
 
 on:
   schedule:
-    # Cada 20 minutos para superar el límite de 50 canciones de Spotify
-    - cron: '*/20 * * * *'
+    # Cada 10 minutos para sincronizar en segundo plano sin abrir la app
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 jobs:
@@ -17,3 +17,4 @@ jobs:
             exit 1
           fi
           curl -fsS "${{ secrets.TUNE_TRACKER_URL }}/api/spotify-sync"
+          echo ""
