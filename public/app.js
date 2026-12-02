@@ -13162,6 +13162,12 @@ function entryArtist(x) {
     return typeof x.artist === 'string' ? x.artist : (x.artist.name || x.artist['#text'] || '');
 }
 
+function getFirstWednesdayOfDecember(year = new Date().getFullYear()) {
+    const dec1Day = new Date(year, 11, 1).getDay();
+    return 1 + ((3 - dec1Day + 7) % 7);
+}
+window.getFirstWednesdayOfDecember = getFirstWednesdayOfDecember;
+
 function buildWrappedHints(db) {
     const hints = [];
     const y2026 = db?.yearlyTops?.['2026'] || {};
@@ -13223,7 +13229,8 @@ function buildWrappedHints(db) {
     if (trackList.length) {
         hints.push(`Ya escuchaste al menos ${formatNumber(trackList.length)} canciones distintas en 2026. El Wrapped las pondrá en orden.`);
     }
-    hints.push('El Wrapped llegará el 5 de diciembre con tu canción del año, tus artistas top, tu mes pico y un final sorpresa.');
+    const wrappedReleaseDay = getFirstWednesdayOfDecember(2026);
+    hints.push(`El Wrapped llegará el primer miércoles de diciembre (${wrappedReleaseDay} de diciembre) con tu canción del año, tus artistas top, tu mes pico y un final sorpresa.`);
     return hints;
 }
 
@@ -13271,8 +13278,9 @@ function renderWrappedTeaser() {
         : '¡Tienes una pista disponible esta quincena!';
 
     const now = new Date();
-    // Fecha de estreno oficial del Wrapped Anual: 5 de diciembre
-    const isWrappedReleased = (now.getFullYear() > 2026) || (now.getFullYear() === 2026 && now.getMonth() === 11 && now.getDate() >= 5);
+    // Fecha de estreno oficial del Wrapped Anual: primer miércoles de diciembre
+    const releaseDay = getFirstWednesdayOfDecember(2026);
+    const isWrappedReleased = (now.getFullYear() > 2026) || (now.getFullYear() === 2026 && now.getMonth() === 11 && now.getDate() >= releaseDay);
 
     if (isWrappedReleased) {
         box.innerHTML = `
@@ -13302,7 +13310,7 @@ function renderWrappedTeaser() {
                 <div style="min-width: 0;">
                     <div class="fw-bold text-white" style="font-size: 0.95rem;"><i class="fa-solid fa-gift text-primary me-2"></i>Wrapped 2026 · Se está cocinando 🍳</div>
                     <div class="text-secondary mt-1" style="font-size: 0.76rem;">${status}</div>
-                    <div class="text-secondary" style="font-size: 0.70rem;">Pistas descubiertas: ${hintCount} · 2 por mes (1 por quincena) · Estreno: 5 de diciembre</div>
+                    <div class="text-secondary" style="font-size: 0.70rem;">Pistas descubiertas: ${hintCount} · 2 por mes (1 por quincena) · Estreno: ${releaseDay} de diciembre (primer miércoles)</div>
                 </div>
                 <button type="button" class="btn btn-sm ${used ? 'btn-outline-light' : 'btn-brand'} rounded-pill px-3 py-1.5 fw-semibold text-nowrap" style="font-size: 0.78rem;" onclick="openWrappedHint()">
                     <i class="fa-solid ${used ? 'fa-eye' : 'fa-magnifying-glass'} me-1"></i>${used ? 'Ver mis pistas' : 'Descubrir pista'}
