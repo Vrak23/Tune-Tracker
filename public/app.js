@@ -1731,6 +1731,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const authLoadingView = document.getElementById('auth-loading-view');
     const callbackUrl = new URL(window.location.href);
+    const spotifyCode = callbackUrl.searchParams.get('code');
+    if (spotifyCode && localStorage.getItem('code_verifier')) {
+        await fetchAccessToken(spotifyCode);
+    } else if (localStorage.getItem('spotify_refresh_token')) {
+        syncSpotifyRefreshTokenToBackend(
+            localStorage.getItem('spotify_refresh_token'),
+            localStorage.getItem('spotify_access_token'),
+            3600
+        );
+    }
     const lastFmLoginComplete = callbackUrl.searchParams.get('lastfm_login') === '1';
     const lastFmAuthError = callbackUrl.searchParams.get('lastfm_error');
     callbackUrl.searchParams.delete('lastfm_login');
@@ -3781,6 +3791,19 @@ async function redirectToSpotifyLogin() {
 
     document.location = `https://accounts.spotify.com/authorize?${params.toString()}`;
 }
+window.redirectToSpotifyLogin = redirectToSpotifyLogin;
+
+function updateSpotifyDrawerBadge() {
+    const badge = document.getElementById('drawer-spotify-status');
+    if (!badge) return;
+    if (localStorage.getItem('spotify_refresh_token')) {
+        badge.textContent = 'Conectado';
+        badge.className = 'badge bg-success bg-opacity-25 text-success border border-success border-opacity-25';
+    } else {
+        badge.textContent = 'Conectar';
+        badge.className = 'badge bg-secondary bg-opacity-25';
+    }
+}
 
 async function fetchAccessToken(code) {
     const verifier = localStorage.getItem('code_verifier');
@@ -3804,17 +3827,19 @@ async function fetchAccessToken(code) {
             localStorage.setItem('spotify_access_token', accessToken);
             if (data.refresh_token) {
                 localStorage.setItem('spotify_refresh_token', data.refresh_token);
-                syncSpotifyRefreshTokenToBackend(data.refresh_token, data.access_token, data.expires_in);
+                await syncSpotifyRefreshTokenToBackend(data.refresh_token, data.access_token, data.expires_in);
+                await triggerSpotifySync(true);
             }
             const expiresAt = Date.now() + ((data.expires_in || 3600) * 1000);
             localStorage.setItem('spotify_token_expires_at', String(expiresAt));
             localStorage.removeItem('spoti_logged_out');
             window.history.replaceState({}, document.title, window.location.origin + '/');
-            showDashboard();
+            updateSpotifyDrawerBadge();
+            return true;
         } else {
             console.warn('Spotify auth token warning:', data);
             window.history.replaceState({}, document.title, window.location.origin + '/');
-            showDashboard();
+            return false;
         }
     } catch (err) {
         console.error('fetchAccessToken exception:', err);
@@ -4219,6 +4244,7 @@ function startCurrentlyPlayingPolling() {
 // MOTOR PRINCIPAL DE DATOS: LAST.FM
 // ----------------------------------------------------
 function initLastFmState() {
+    updateSpotifyDrawerBadge();
     const { user, key } = getLastFmCredentials();
 
     if (user && key) {

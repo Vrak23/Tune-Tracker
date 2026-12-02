@@ -4336,6 +4336,17 @@
 
                 <!-- Menú Simplificado y Directo -->
                 <div class="d-flex flex-column gap-1.5 mt-1">
+                    <button class="offcanvas-menu-item owner-only-element d-none" id="menu-spotify-connect" data-bs-dismiss="offcanvas" onclick="redirectToSpotifyLogin()">
+                        <i class="fa-brands fa-spotify text-success fs-5"></i>
+                        <div>
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="fw-semibold">Conectar Spotify</span>
+                                <span id="drawer-spotify-status" class="badge bg-success bg-opacity-25 text-success" style="font-size: 0.65rem;">Conectar</span>
+                            </div>
+                            <small class="text-secondary d-block" style="font-size: 0.73rem;">Sincronización en vivo y Dynamic Island</small>
+                        </div>
+                    </button>
+
                     <button class="offcanvas-menu-item" id="menu-lastfm-connect" data-bs-dismiss="offcanvas">
                         <i class="fa-brands fa-lastfm text-danger fs-5"></i>
                         <div>
@@ -4872,7 +4883,7 @@
     <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
         <!-- App Logic -->
-    <script src="/app.js?v=94"></script>
+    <script src="/app.js?v=95"></script>
 
     <!-- Barra de Navegación Inferior Móvil (Bottom Navigation Bar) -->
     <nav id="bottom-nav-bar" class="bottom-nav-bar d-none">
