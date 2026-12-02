@@ -1770,8 +1770,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    const hasAuthAccount = !!getCurrentAuthUser();
+    const authAccount = getCurrentAuthUser();
+    const hasAuthAccount = !!authAccount;
     const isAuthenticated = !isLoggedOut && hasAuthAccount;
+    if (isAuthenticated && (authAccount.isOwner === true || String(authAccount.username || '').toLowerCase() === 'vrak')) {
+        isVerifiedLastFmOwner = true;
+        localStorage.setItem('lastfm_user', authAccount.lastfmUser || DEFAULT_LASTFM_USER);
+        localStorage.setItem('lastfm_key', DEFAULT_LASTFM_KEY);
+    }
 
     if (authLoadingView) authLoadingView.classList.add('d-none');
 
@@ -1916,15 +1922,24 @@ function setupEventListeners() {
                     return;
                 }
 
+                const accountIsOwner = account.isOwner === true || usernameKey === 'vrak';
+                isVerifiedLastFmOwner = accountIsOwner;
+
                 localStorage.removeItem('spoti_logged_out');
                 setCurrentAuthUser({
                     username: account.username || rawUsername,
-                    lastfmUser: null,
+                    lastfmUser: accountIsOwner ? (account.lastfmUser || DEFAULT_LASTFM_USER) : null,
+                    isOwner: accountIsOwner,
                     loggedInAt: new Date().toISOString()
                 });
 
-                localStorage.removeItem('lastfm_user');
-                localStorage.removeItem('lastfm_key');
+                if (accountIsOwner) {
+                    localStorage.setItem('lastfm_user', account.lastfmUser || DEFAULT_LASTFM_USER);
+                    localStorage.setItem('lastfm_key', DEFAULT_LASTFM_KEY);
+                } else {
+                    localStorage.removeItem('lastfm_user');
+                    localStorage.removeItem('lastfm_key');
+                }
 
                 isDemoSession = false;
                 sessionStorage.removeItem('tunetracker_demo_session');
@@ -4053,8 +4068,8 @@ async function fetchCurrentlyPlaying() {
         return;
     }
 
-    const { user, key } = getLastFmCredentials();
-    if (!user || !key) {
+    const authUser = getCurrentAuthUser();
+    if (!authUser) {
         if (currentlyPlayingContainer) {
             currentlyPlayingContainer.innerHTML = '';
             currentlyPlayingContainer.classList.add('d-none');
@@ -4221,37 +4236,30 @@ function initLastFmState() {
 
 async function fetchLastFmGlobalStats(options = {}) {
     const { updateProfileUI = true } = options;
-    const { user, key } = getLastFmCredentials();
-    if (!user || !key) return;
+    const { user } = getLastFmCredentials();
+    const authUser = getCurrentAuthUser();
+    const displayUser = user || authUser?.username || DEFAULT_LASTFM_USER;
 
     try {
-        const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=user.getinfo&user=${encodeURIComponent(user)}&api_key=${encodeURIComponent(key)}&format=json`);
-        const data = await res.json();
-        if (data && data.user) {
-            if (statStrip) {
-                statStrip.classList.remove('d-none');
-                statStrip.classList.add('d-flex');
-            }
-            if (stripPlaycount) stripPlaycount.textContent = formatNumber(data.user.playcount);
-            if (stripArtists) stripArtists.textContent = formatNumber(data.user.artist_count);
-            if (stripAlbums) stripAlbums.textContent = formatNumber(data.user.album_count);
+        const listens = await fetchSupabaseListens({ limit: 2000 });
+        const uniqueArtists = new Set(listens.map(r => r.artist_name).filter(Boolean)).size;
+        const uniqueAlbums = new Set(listens.map(r => r.album_name).filter(Boolean)).size;
 
-            if (updateProfileUI) {
-                const lfImg = data.user.image && data.user.image[1] && data.user.image[1]['#text'];
-                if (userImg) userImg.src = lfImg || DEFAULT_AVATAR_SVG;
-                if (drawerUserImg) drawerUserImg.src = lfImg || DEFAULT_AVATAR_SVG;
-                if (drawerUserName) drawerUserName.textContent = data.user.name || `@${user}`;
-                if (drawerUserFollowers) drawerUserFollowers.textContent = `${formatNumber(data.user.playcount)} scrobbles en Last.fm`;
-            }
-
-            const regUTS = parseInt(data.user.registered?.unixtime || data.user.registered?.['#text'] || 0, 10);
-            if (regUTS) {
-                const regDate = new Date(regUTS * 1000);
-                const regYear = regDate.getFullYear();
-                const regMonth = regDate.getMonth() + 1;
-                renderYearsFilter(regYear, regMonth);
-            }
+        if (statStrip) {
+            statStrip.classList.remove('d-none');
+            statStrip.classList.add('d-flex');
         }
+        if (stripPlaycount) stripPlaycount.textContent = formatNumber(listens.length);
+        if (stripArtists) stripArtists.textContent = formatNumber(uniqueArtists);
+        if (stripAlbums) stripAlbums.textContent = formatNumber(uniqueAlbums);
+
+        if (updateProfileUI) {
+            if (userImg) userImg.src = DEFAULT_AVATAR_SVG;
+            if (drawerUserImg) drawerUserImg.src = DEFAULT_AVATAR_SVG;
+            if (drawerUserName) drawerUserName.textContent = displayUser;
+            if (drawerUserFollowers) drawerUserFollowers.textContent = `${formatNumber(listens.length)} reproducciones sincronizadas`;
+        }
+        renderYearsFilter(2021, 1);
     } catch (e) {
         console.warn(e);
     }
