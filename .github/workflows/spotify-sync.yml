@@ -2,8 +2,8 @@ name: Spotify Auto Sync
 
 on:
   schedule:
-    # Cada 10 minutos para sincronizar en segundo plano sin abrir la app
-    - cron: '*/10 * * * *'
+    # Cada 15 minutos en minutos fuera de pico para evitar colas en GitHub Actions
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 jobs:

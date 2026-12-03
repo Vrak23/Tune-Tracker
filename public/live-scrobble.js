@@ -11,7 +11,15 @@
     const MAX_STALE_WALL_ELAPSED_MS = 10 * 60 * 1000;
 
     function buildTrackIdentity(trackName, artistName) {
-        return `${String(trackName || '').trim().toLowerCase()}:::${String(artistName || '').trim().toLowerCase()}`;
+        return `${String(trackName || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]/g, '')}:::${String(artistName || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]/g, '')}`;
     }
 
     function createInitialPlaybackState() {
@@ -20,6 +28,29 @@
             lastPollAt: 0,
             lastSeenFinishedUts: null
         };
+    }
+
+    function findMatchingRecentItem(trackName, artistName, recentItems, startedAtMs, nowMs) {
+        if (!Array.isArray(recentItems) || recentItems.length === 0) return null;
+        const targetKey = buildTrackIdentity(trackName, artistName);
+        if (!targetKey || targetKey === ':::') return null;
+
+        const minMs = Number.isFinite(startedAtMs) ? startedAtMs + 20000 : nowMs - 180000;
+        const maxMs = nowMs + 20000;
+
+        let best = null;
+        let bestMs = -1;
+        for (const item of recentItems) {
+            if (!item || !item.played_at) continue;
+            const rpMs = new Date(item.played_at).getTime();
+            if (!Number.isFinite(rpMs) || rpMs < minMs || rpMs > maxMs) continue;
+            if (buildTrackIdentity(item.track_name, item.artist_name) !== targetKey) continue;
+            if (rpMs > bestMs) {
+                bestMs = rpMs;
+                best = { ...item, played_at_ms: rpMs };
+            }
+        }
+        return best;
     }
 
     function estimatePreviousPlayback(prevTrack, lastPollAt, pollResult, nowMs) {
@@ -67,12 +98,15 @@
 
     /**
      * Evaluates a `/api/spotify-now-playing` poll response against previous state.
-     * Returns `{ nextState, scrobbleToRecord, finishedUtsChanged, shouldDelayedSync }`.
+     * Returns `{ nextState, scrobbleToRecord, finishedUtsChanged, shouldSync, shouldDelayedSync, isPaused }`.
      */
-    function evaluateLivePlaybackPoll(prevState, pollResult, nowMs = Date.now()) {
+    function evaluateLivePlaybackPoll(prevState, pollResult, clientNowMs = Date.now()) {
         const state = prevState || createInitialPlaybackState();
         const prevTrack = state.activeTrack || null;
         const prevPollAt = Number(state.lastPollAt || 0);
+        const nowMs = Number.isFinite(Number(pollResult?.server_now_ms))
+            ? Number(pollResult.server_now_ms)
+            : clientNowMs;
 
         const isPlaying = Boolean(pollResult?.isPlaying);
         const source = pollResult?.source || (isPlaying ? 'currently-playing' : (pollResult?.track_name ? 'recently-played' : 'none'));
@@ -80,6 +114,17 @@
         const hasCurrentItem = source === 'currently-playing' && Boolean(pollResult?.track_name);
         const progressMs = Math.max(0, Number(pollResult?.progress_ms || 0));
         const durationMs = Math.max(0, Number(pollResult?.duration_ms || 0));
+
+        const recentItems = Array.isArray(pollResult?.recent_items)
+            ? pollResult.recent_items
+            : (pollResult?.source === 'recently-played' && pollResult?.track_name && pollResult?.played_at
+                ? [{
+                    track_name: pollResult.track_name,
+                    artist_name: pollResult.artist_name || '',
+                    played_at: pollResult.played_at,
+                    duration_ms: durationMs
+                }]
+                : []);
 
         const nextTrackPayload = hasCurrentItem ? {
             track_name: String(pollResult.track_name),
@@ -90,17 +135,31 @@
             image_url: pollResult.image_url || null,
             progress_ms: progressMs,
             maxObservedProgressMs: progressMs,
+            startedAtMs: Math.max(0, nowMs - progressMs),
+            alreadyAccountedAtMs: null,
             isPaused: !isPlaying
         } : null;
 
         let scrobbleToRecord = null;
         let shouldDelayedSync = false;
+        let shouldSync = false;
 
         if (prevTrack) {
             const prevKey = buildTrackIdentity(prevTrack.track_name, prevTrack.artist_name);
             const currKey = nextTrackPayload
                 ? buildTrackIdentity(nextTrackPayload.track_name, nextTrackPayload.artist_name)
                 : null;
+            const prevStartedAtMs = Number.isFinite(prevTrack.startedAtMs)
+                ? prevTrack.startedAtMs
+                : Math.max(0, prevPollAt - (prevTrack.progress_ms || 0));
+
+            const recentMatch = findMatchingRecentItem(
+                prevTrack.track_name,
+                prevTrack.artist_name,
+                recentItems,
+                prevStartedAtMs,
+                nowMs
+            );
 
             if (hasCurrentItem && currKey === prevKey) {
                 const maxObserved = Math.max(prevTrack.maxObservedProgressMs || 0, prevTrack.progress_ms || 0);
@@ -110,6 +169,46 @@
                 if (jumpedBackwards) {
                     const est = estimatePreviousPlayback(prevTrack, prevPollAt, pollResult, nowMs);
                     if (est.effectiveProgressMs >= MIN_STREAM_MS && progressMs < repeatThreshold) {
+                        if (recentMatch) {
+                            shouldSync = true;
+                        } else if (!prevTrack.alreadyAccountedAtMs) {
+                            scrobbleToRecord = {
+                                track_name: prevTrack.track_name,
+                                artist_name: prevTrack.artist_name,
+                                album_name: prevTrack.album_name,
+                                duration_ms: prevTrack.duration_ms,
+                                spotify_track_id: prevTrack.spotify_track_id,
+                                image_url: prevTrack.image_url,
+                                played_at: new Date(est.estimatedEndedAtMs).toISOString(),
+                                track_start_ms: prevStartedAtMs
+                            };
+                        }
+                        // Start fresh tracking window for the repeated play
+                        nextTrackPayload.startedAtMs = Math.max(0, nowMs - progressMs);
+                        nextTrackPayload.alreadyAccountedAtMs = null;
+                    } else {
+                        nextTrackPayload.maxObservedProgressMs = Math.max(maxObserved, progressMs);
+                        nextTrackPayload.startedAtMs = prevStartedAtMs;
+                        nextTrackPayload.alreadyAccountedAtMs = prevTrack.alreadyAccountedAtMs || (recentMatch ? recentMatch.played_at_ms : null);
+                    }
+                } else {
+                    nextTrackPayload.maxObservedProgressMs = Math.max(maxObserved, progressMs);
+                    nextTrackPayload.startedAtMs = prevStartedAtMs;
+                    nextTrackPayload.alreadyAccountedAtMs = prevTrack.alreadyAccountedAtMs || (recentMatch ? recentMatch.played_at_ms : null);
+                    if (!prevTrack.alreadyAccountedAtMs && recentMatch) {
+                        shouldSync = true;
+                    }
+                }
+            } else {
+                // Track changed, or player stopped / moved to recently-played
+                if (prevTrack.alreadyAccountedAtMs) {
+                    shouldSync = true;
+                } else if (recentMatch) {
+                    // Spotify already logged this exact listen in recently-played -> let sync insert canonical row
+                    shouldSync = true;
+                } else {
+                    const est = estimatePreviousPlayback(prevTrack, prevPollAt, pollResult, nowMs);
+                    if (est.effectiveProgressMs >= MIN_STREAM_MS) {
                         scrobbleToRecord = {
                             track_name: prevTrack.track_name,
                             artist_name: prevTrack.artist_name,
@@ -117,42 +216,12 @@
                             duration_ms: prevTrack.duration_ms,
                             spotify_track_id: prevTrack.spotify_track_id,
                             image_url: prevTrack.image_url,
-                            played_at: new Date(est.estimatedEndedAtMs).toISOString()
+                            played_at: new Date(est.estimatedEndedAtMs).toISOString(),
+                            track_start_ms: prevStartedAtMs
                         };
-                    } else {
-                        nextTrackPayload.maxObservedProgressMs = Math.max(maxObserved, progressMs);
+                    } else if (hasCurrentItem || source === 'recently-played') {
+                        shouldDelayedSync = true;
                     }
-                } else {
-                    nextTrackPayload.maxObservedProgressMs = Math.max(maxObserved, progressMs);
-                }
-            } else {
-                // Track changed, or player stopped / moved to recently-played
-                const est = estimatePreviousPlayback(prevTrack, prevPollAt, pollResult, nowMs);
-                if (est.effectiveProgressMs >= MIN_STREAM_MS) {
-                    let playedAtIso = new Date(est.estimatedEndedAtMs).toISOString();
-                    if (
-                        source === 'recently-played' &&
-                        pollResult?.track_name &&
-                        pollResult?.played_at &&
-                        buildTrackIdentity(pollResult.track_name, pollResult.artist_name) === prevKey
-                    ) {
-                        const rpMs = new Date(pollResult.played_at).getTime();
-                        if (Number.isFinite(rpMs) && Math.abs(rpMs - est.estimatedEndedAtMs) <= 60000) {
-                            playedAtIso = new Date(rpMs).toISOString();
-                        }
-                    }
-                    scrobbleToRecord = {
-                        track_name: prevTrack.track_name,
-                        artist_name: prevTrack.artist_name,
-                        album_name: prevTrack.album_name,
-                        duration_ms: prevTrack.duration_ms,
-                        spotify_track_id: prevTrack.spotify_track_id,
-                        image_url: prevTrack.image_url,
-                        played_at: playedAtIso
-                    };
-                } else if (hasCurrentItem || source === 'recently-played') {
-                    // Track changed with < 30s observed locally (e.g., scrubbed or stale tab) -> check Spotify recently-played shortly
-                    shouldDelayedSync = true;
                 }
             }
         }
@@ -186,6 +255,7 @@
             nextState,
             scrobbleToRecord,
             finishedUtsChanged,
+            shouldSync,
             shouldDelayedSync,
             isPaused
         };
@@ -196,6 +266,7 @@
         MAX_STALE_WALL_ELAPSED_MS,
         buildTrackIdentity,
         createInitialPlaybackState,
+        findMatchingRecentItem,
         estimatePreviousPlayback,
         evaluateLivePlaybackPoll
     };

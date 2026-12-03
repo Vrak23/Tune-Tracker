@@ -386,6 +386,7 @@ async function withMockedServer(fn) {
 test('API /api/spotify-now-playing, /api/spotify-scrobble, and /api/spotify-sync deduplication flow', async () => {
     await withMockedServer(async ({ baseUrl, setFetch, originalFetch }) => {
         const supabaseListens = [];
+        let nextRowId = 1;
         let tokenRefreshCount = 0;
         let currentTokenState = {
             user_id: 'Vrak_23',
@@ -451,12 +452,26 @@ test('API /api/spotify-now-playing, /api/spotify-scrobble, and /api/spotify-sync
                 const method = (opts.method || 'GET').toUpperCase();
                 if (method === 'POST') {
                     const rows = JSON.parse(opts.body);
+                    const inserted = [];
                     for (const r of rows) {
                         if (!supabaseListens.some(x => x.user_id === r.user_id && x.played_at === r.played_at)) {
-                            supabaseListens.push(r);
+                            const created = { ...r, id: nextRowId++ };
+                            supabaseListens.push(created);
+                            inserted.push(created);
                         }
                     }
-                    return new Response(null, { status: 201 });
+                    return new Response(JSON.stringify(inserted), { status: 201, headers: { 'Content-Type': 'application/json' } });
+                }
+                if (method === 'DELETE') {
+                    const u = new URL(urlStr);
+                    const idFilter = u.searchParams.get('id') || '';
+                    if (idFilter.startsWith('in.(') && idFilter.endsWith(')')) {
+                        const ids = new Set(idFilter.slice(4, -1).split(',').map(Number));
+                        for (let i = supabaseListens.length - 1; i >= 0; i--) {
+                            if (ids.has(supabaseListens[i].id)) supabaseListens.splice(i, 1);
+                        }
+                    }
+                    return new Response(null, { status: 204 });
                 }
                 // Parse gte / lte filters
                 const u = new URL(urlStr);
@@ -470,6 +485,9 @@ test('API /api/spotify-now-playing, /api/spotify-scrobble, and /api/spotify-sync
                         const maxMs = Date.parse(f.slice(4));
                         filtered = filtered.filter(x => Date.parse(x.played_at) <= maxMs);
                     }
+                }
+                if (u.searchParams.get('order') === 'id.asc') {
+                    filtered.sort((a, b) => a.id - b.id);
                 }
                 return new Response(JSON.stringify(filtered), { status: 200, headers: { 'Content-Type': 'application/json' } });
             }
@@ -503,9 +521,11 @@ test('API /api/spotify-now-playing, /api/spotify-scrobble, and /api/spotify-sync
         assert.equal(npJson.source, 'currently-playing');
         assert.equal(npJson.played_at, null);
         assert.equal(npJson.last_played_at, '2026-12-02T19:50:00.000Z');
+        assert.ok(Array.isArray(npJson.recent_items) && npJson.recent_items.length === 1);
+        assert.ok(Number.isFinite(npJson.server_now_ms));
         assert.equal(syncJson1.inserted, 1);
 
-        // 2. Live scrobble when skipped at 75%
+        // 2. Live scrobble when skipped at 75% (not yet in recently-played)
         const scrobbleRes = await originalFetch(`${baseUrl}/api/spotify-scrobble`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -565,16 +585,190 @@ test('API /api/spotify-now-playing, /api/spotify-scrobble, and /api/spotify-sync
         assert.equal((await short2.json()).inserted, true);
         assert.equal(supabaseListens.length, 4);
 
-        // 5. Spotify idle (204 No Content) falls back to recently-played with source='recently-played'
+        // 5. If Spotify already put a track in recently-played, /api/spotify-scrobble adopts Spotify's canonical played_at
+        const nowMs = Date.now();
+        const canonicalIso = new Date(nowMs - 4000).toISOString();
+        spotifyRecentItems.unshift({
+            played_at: canonicalIso,
+            track: {
+                id: 'sp_canon',
+                name: 'Canonical Song',
+                duration_ms: 190000,
+                artists: [{ name: 'Band Z' }],
+                album: { name: 'Album Z', images: [] }
+            }
+        });
+        const canonScrobbleRes = await originalFetch(`${baseUrl}/api/spotify-scrobble`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                track_name: 'Canonical Song',
+                artist_name: 'Band Z',
+                duration_ms: 190000,
+                played_at: new Date(nowMs + 15000).toISOString(), // skewed +15s future clock!
+                track_start_ms: nowMs - 194000
+            })
+        });
+        const canonScrobbleJson = await canonScrobbleRes.json();
+        assert.equal(canonScrobbleJson.inserted, true);
+        assert.equal(canonScrobbleJson.row.played_at, canonicalIso, 'Must adopt Spotify canonical played_at and ignore future skew');
+        assert.equal(supabaseListens.length, 5);
+
+        // 6. Two simultaneous /api/spotify-scrobble calls from two tabs must result in ONLY 1 row after cleanup
+        const raceTime = new Date(nowMs - 120000).toISOString();
+        const raceTime2 = new Date(nowMs - 118000).toISOString();
+        const [race1, race2] = await Promise.all([
+            originalFetch(`${baseUrl}/api/spotify-scrobble`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ track_name: 'Race Track', artist_name: 'Band R', duration_ms: 200000, played_at: raceTime })
+            }),
+            originalFetch(`${baseUrl}/api/spotify-scrobble`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ track_name: 'Race Track', artist_name: 'Band R', duration_ms: 200000, played_at: raceTime2 })
+            })
+        ]);
+        const r1 = await race1.json();
+        const r2 = await race2.json();
+        const raceMatches = supabaseListens.filter(x => x.track_name === 'Race Track');
+        assert.equal(raceMatches.length, 1, 'Atomic post-insert cleanup must keep exactly 1 row when two tabs race');
+        assert.equal([r1.inserted, r2.inserted].filter(Boolean).length, 1);
+
+        // 7. Spotify idle (204 No Content) falls back to recently-played with source='recently-played'
         spotifyNowPlayingResponse = { status: 204, body: null };
         const idleNpRes = await originalFetch(`${baseUrl}/api/spotify-now-playing`);
         const idleNpJson = await idleNpRes.json();
         assert.equal(idleNpJson.isPlaying, false);
         assert.equal(idleNpJson.isPaused, false);
         assert.equal(idleNpJson.source, 'recently-played');
-        assert.equal(idleNpJson.track_name, 'Skipped At 75');
-        assert.equal(idleNpJson.played_at, '2026-12-02T19:59:52.000Z');
+        assert.equal(idleNpJson.track_name, 'Canonical Song');
+        assert.equal(idleNpJson.played_at, canonicalIso);
     });
+});
+
+test('State machine: backgrounded 170s track (starting from 1s) skipped before returning STILL scrobbles', () => {
+    let state = live.createInitialPlaybackState();
+    const t0 = Date.parse('2026-12-03T01:09:11.000Z');
+
+    // Poll 1: Eye for An Eye just started at 1s
+    let res = live.evaluateLivePlaybackPoll(state, {
+        isPlaying: true,
+        source: 'currently-playing',
+        track_name: 'Eye for An Eye',
+        artist_name: 'Sylosis',
+        duration_ms: 252946,
+        progress_ms: 1000,
+        server_now_ms: t0,
+        recent_items: [{ track_name: 'Fuel', artist_name: 'Eminem, JID', played_at: '2026-12-03T01:09:13.701Z' }]
+    }, t0);
+    state = res.nextState;
+
+    // 170s later, user skipped Eye for An Eye at 165s, Fracture is at 5s (Spotify did not put Eye for An Eye in recent_items)
+    const t1 = t0 + 170000;
+    res = live.evaluateLivePlaybackPoll(state, {
+        isPlaying: true,
+        source: 'currently-playing',
+        track_name: 'Fracture',
+        artist_name: 'Bleed From Within',
+        duration_ms: 232600,
+        progress_ms: 5000,
+        server_now_ms: t1,
+        recent_items: [{ track_name: 'Fuel', artist_name: 'Eminem, JID', played_at: '2026-12-03T01:09:13.701Z' }]
+    }, t1);
+
+    assert.ok(res.scrobbleToRecord, 'Must scrobble skipped Eye for An Eye even if last poll was at 1s');
+    assert.equal(res.scrobbleToRecord.track_name, 'Eye for An Eye');
+});
+
+test('State machine: Spotify mid-play log in recent_items prevents duplicate scrobble on later pause/skip', () => {
+    let state = live.createInitialPlaybackState();
+    const t0 = Date.parse('2026-12-03T00:58:10.000Z');
+
+    // Poll 1: Return to Hangar at 7s
+    let res = live.evaluateLivePlaybackPoll(state, {
+        isPlaying: true,
+        source: 'currently-playing',
+        track_name: 'Return to Hangar',
+        artist_name: 'Megadeth',
+        duration_ms: 239413,
+        progress_ms: 7000,
+        server_now_ms: t0,
+        recent_items: []
+    }, t0);
+    state = res.nextState;
+
+    // Poll 2 (100s later): User paused/transferred at 103s and Spotify logged Return to Hangar at 00:59:46
+    const t1 = t0 + 100000;
+    res = live.evaluateLivePlaybackPoll(state, {
+        isPlaying: false,
+        isPaused: true,
+        source: 'currently-playing',
+        track_name: 'Return to Hangar',
+        artist_name: 'Megadeth',
+        duration_ms: 239413,
+        progress_ms: 103000,
+        server_now_ms: t1,
+        recent_items: [{
+            track_name: 'Return to Hangar',
+            artist_name: 'Megadeth',
+            played_at: '2026-12-03T00:59:46.618Z'
+        }]
+    }, t1);
+    assert.equal(res.scrobbleToRecord, null);
+    assert.equal(res.shouldSync, true);
+    state = res.nextState;
+
+    // Poll 3 (4 minutes later): User resumed and skipped to Critical Darling -> MUST NOT duplicate Return to Hangar!
+    const t2 = t1 + 240000;
+    res = live.evaluateLivePlaybackPoll(state, {
+        isPlaying: true,
+        source: 'currently-playing',
+        track_name: 'Critical Darling',
+        artist_name: 'Slipknot',
+        duration_ms: 385818,
+        progress_ms: 5000,
+        server_now_ms: t2,
+        recent_items: [{
+            track_name: 'Return to Hangar',
+            artist_name: 'Megadeth',
+            played_at: '2026-12-03T00:59:46.618Z'
+        }]
+    }, t2);
+    assert.equal(res.scrobbleToRecord, null, 'Already accounted in recent_items -> must not emit duplicate scrobble');
+    assert.equal(res.shouldSync, true);
+});
+
+test('State machine: uses server_now_ms even when client clock is 2 minutes ahead', () => {
+    let state = live.createInitialPlaybackState();
+    const serverT0 = Date.parse('2026-12-03T01:00:00.000Z');
+    const skewedClientT0 = serverT0 + 120000; // +2 min skew
+
+    let res = live.evaluateLivePlaybackPoll(state, {
+        isPlaying: true,
+        source: 'currently-playing',
+        track_name: 'Clock Song',
+        artist_name: 'Band',
+        duration_ms: 200000,
+        progress_ms: 40000,
+        server_now_ms: serverT0
+    }, skewedClientT0);
+    state = res.nextState;
+
+    const serverT1 = serverT0 + 10000;
+    const skewedClientT1 = serverT1 + 120000;
+    res = live.evaluateLivePlaybackPoll(state, {
+        isPlaying: true,
+        source: 'currently-playing',
+        track_name: 'Next Song',
+        artist_name: 'Band',
+        duration_ms: 200000,
+        progress_ms: 2000,
+        server_now_ms: serverT1
+    }, skewedClientT1);
+
+    assert.ok(res.scrobbleToRecord);
+    assert.equal(res.scrobbleToRecord.played_at, '2026-12-03T01:00:08.000Z', 'Timestamp must match server UTC, ignoring browser clock skew');
 });
 
 test('API automatically force-refreshes cached access_token if Spotify rejects it with 401', async () => {
@@ -613,7 +807,11 @@ test('API automatically force-refreshes cached access_token if Spotify rejects i
             }
             if (urlStr.startsWith('https://mock.supabase.co/rest/v1/spotitracker_listens')) {
                 if ((opts.method || 'GET').toUpperCase() === 'POST') {
-                    return new Response(null, { status: 201 });
+                    const rows = JSON.parse(opts.body);
+                    return new Response(JSON.stringify(rows.map((r, idx) => ({ ...r, id: idx + 1 }))), {
+                        status: 201,
+                        headers: { 'Content-Type': 'application/json' }
+                    });
                 }
                 return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
             }

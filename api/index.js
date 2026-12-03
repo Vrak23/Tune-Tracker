@@ -446,6 +446,17 @@ function normalizeListenKey(trackName, artistName) {
     return `${norm(trackName)}:::${norm(artistName)}`;
 }
 
+function computeEffectivePairWindowMs(durA, durB, maxWindowMs = 60000) {
+    const singleWindow = (dur) => {
+        const d = Number(dur || 0);
+        if (d > 0 && d < 60000) {
+            return Math.min(maxWindowMs, Math.max(25000, d - 5000));
+        }
+        return Math.min(maxWindowMs, Math.max(35000, Math.floor((d || 120000) * 0.5)));
+    };
+    return Math.min(singleWindow(durA), singleWindow(durB));
+}
+
 async function filterNonDuplicateListens(rows, userId = OWNER_USER_ID, windowMs = 60000) {
     if (!Array.isArray(rows) || rows.length === 0) return [];
     const timestamps = rows.map(r => new Date(r.played_at).getTime()).filter(Number.isFinite);
@@ -457,7 +468,7 @@ async function filterNonDuplicateListens(rows, userId = OWNER_USER_ID, windowMs 
     let existing = [];
     try {
         existing = await supabaseAdminFetch(
-            `spotitracker_listens?user_id=eq.${encodeURIComponent(userId)}&played_at=gte.${encodeURIComponent(minIso)}&played_at=lte.${encodeURIComponent(maxIso)}&select=played_at,track_name,artist_name,duration_ms&limit=500`
+            `spotitracker_listens?user_id=eq.${encodeURIComponent(userId)}&played_at=gte.${encodeURIComponent(minIso)}&played_at=lte.${encodeURIComponent(maxIso)}&select=id,played_at,track_name,artist_name,duration_ms&limit=500`
         ) || [];
     } catch (e) {
         console.warn('No se pudo consultar duplicados previos en Supabase:', e.message);
@@ -475,13 +486,9 @@ async function filterNonDuplicateListens(rows, userId = OWNER_USER_ID, windowMs 
         const rowMs = new Date(row.played_at).getTime();
         if (!Number.isFinite(rowMs)) continue;
         const rowDur = Number(row.duration_ms || 0);
-        const effectiveWindowMs = Math.min(windowMs, Math.max(15000, Math.floor((rowDur || 90000) * 0.5)));
         const isDup = existingBuckets.some(ex => {
             if (ex.key !== key) return false;
-            const pairWindow = Math.min(
-                effectiveWindowMs,
-                Math.max(15000, Math.floor((ex.durationMs || rowDur || 90000) * 0.5))
-            );
+            const pairWindow = computeEffectivePairWindowMs(rowDur, ex.durationMs, windowMs);
             return Math.abs(ex.ms - rowMs) <= pairWindow;
         });
         if (!isDup) {
@@ -490,6 +497,81 @@ async function filterNonDuplicateListens(rows, userId = OWNER_USER_ID, windowMs 
         }
     }
     return kept;
+}
+
+async function cleanupConcurrentDuplicateListens(insertedRows, userId = OWNER_USER_ID, windowMs = 60000) {
+    if (!Array.isArray(insertedRows) || insertedRows.length === 0) return [];
+    const insertedWithIds = insertedRows.filter(r => r && r.id != null);
+    if (insertedWithIds.length === 0) return insertedRows;
+
+    const timestamps = insertedWithIds.map(r => new Date(r.played_at).getTime()).filter(Number.isFinite);
+    if (timestamps.length === 0) return insertedRows;
+
+    const minIso = new Date(Math.min(...timestamps) - windowMs).toISOString();
+    const maxIso = new Date(Math.max(...timestamps) + windowMs).toISOString();
+
+    let nearby = [];
+    try {
+        nearby = await supabaseAdminFetch(
+            `spotitracker_listens?user_id=eq.${encodeURIComponent(userId)}&played_at=gte.${encodeURIComponent(minIso)}&played_at=lte.${encodeURIComponent(maxIso)}&select=id,played_at,track_name,artist_name,duration_ms&order=id.asc&limit=500`
+        ) || [];
+    } catch (e) {
+        console.warn('No se pudo verificar duplicados concurrentes:', e.message);
+        return insertedRows;
+    }
+
+    const insertedIdSet = new Set(insertedWithIds.map(r => r.id));
+    const survivors = [];
+    const toDeleteIds = [];
+
+    for (const cand of nearby) {
+        const key = normalizeListenKey(cand.track_name, cand.artist_name);
+        const ms = new Date(cand.played_at).getTime();
+        const dur = Number(cand.duration_ms || 0);
+        if (!Number.isFinite(ms)) continue;
+
+        const match = survivors.find(s =>
+            s.key === key && Math.abs(s.ms - ms) <= computeEffectivePairWindowMs(dur, s.durationMs, windowMs)
+        );
+        if (match) {
+            if (insertedIdSet.has(cand.id)) {
+                toDeleteIds.push(cand.id);
+            }
+        } else {
+            survivors.push({ id: cand.id, key, ms, durationMs: dur });
+        }
+    }
+
+    if (toDeleteIds.length > 0) {
+        try {
+            await supabaseAdminFetch(
+                `spotitracker_listens?id=in.(${toDeleteIds.map(id => encodeURIComponent(id)).join(',')})`,
+                { method: 'DELETE', headers: { Prefer: 'return=minimal' } }
+            );
+        } catch (e) {
+            console.warn('Error limpiando duplicados concurrentes en Supabase:', e.message);
+        }
+    }
+
+    const deletedSet = new Set(toDeleteIds);
+    return insertedRows.filter(r => !deletedSet.has(r?.id));
+}
+
+async function insertListensWithDedup(rows, userId = OWNER_USER_ID, windowMs = 60000) {
+    const filteredRows = await filterNonDuplicateListens(rows, userId, windowMs);
+    if (filteredRows.length === 0) {
+        return { filteredCount: 0, insertedRows: [] };
+    }
+
+    const inserted = await supabaseAdminFetch('spotitracker_listens?on_conflict=user_id,played_at', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+        body: JSON.stringify(filteredRows)
+    });
+
+    const insertedList = Array.isArray(inserted) ? inserted : [];
+    const survivingRows = await cleanupConcurrentDuplicateListens(insertedList, userId, windowMs);
+    return { filteredCount: filteredRows.length, insertedRows: survivingRows };
 }
 
 // Sincronizar las últimas 50 reproducciones de Spotify hacia Supabase
@@ -523,16 +605,8 @@ async function syncSpotifyRecentlyPlayed(userId = OWNER_USER_ID) {
         };
     });
 
-    const filteredRows = await filterNonDuplicateListens(rows, userId, 60000);
-    if (filteredRows.length > 0) {
-        await supabaseAdminFetch('spotitracker_listens?on_conflict=user_id,played_at', {
-            method: 'POST',
-            headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
-            body: JSON.stringify(filteredRows)
-        });
-    }
-
-    return { ok: true, fetched: rows.length, inserted: filteredRows.length, synced_at: new Date().toISOString() };
+    const { insertedRows } = await insertListensWithDedup(rows, userId, 60000);
+    return { ok: true, fetched: rows.length, inserted: insertedRows.length, synced_at: new Date().toISOString() };
 }
 
 app.all('/api/spotify-sync', async (req, res) => {
@@ -559,19 +633,57 @@ app.post('/api/spotify-scrobble', async (req, res) => {
             duration_ms = 0,
             spotify_track_id = null,
             image_url = null,
-            played_at = null
+            played_at = null,
+            track_start_ms = null
         } = req.body || {};
 
         if (!track_name || !artist_name) {
             return res.status(400).json({ ok: false, error: 'Falta track_name o artist_name' });
         }
 
-        const playedAtDate = played_at ? new Date(played_at) : new Date();
-        const safePlayedAt = Number.isFinite(playedAtDate.getTime()) ? playedAtDate.toISOString() : new Date().toISOString();
+        const serverNowMs = Date.now();
+        const parsedMs = played_at ? new Date(played_at).getTime() : serverNowMs;
+        const clampedMs = Number.isFinite(parsedMs) ? Math.min(parsedMs, serverNowMs + 2000) : serverNowMs;
+        let canonicalPlayedAt = new Date(clampedMs).toISOString();
+
+        // Verificar primero si Spotify ya publicó este tema en recently-played para usar su timestamp canónico
+        const targetKey = normalizeListenKey(track_name, artist_name);
+        const startMs = Number(track_start_ms);
+        const minMatchMs = Number.isFinite(startMs)
+            ? startMs + 20000
+            : clampedMs - Math.max(90000, Number(duration_ms) || 0);
+        const maxMatchMs = serverNowMs + 15000;
+
+        try {
+            const rpRes = await spotifyOwnerFetch('https://api.spotify.com/v1/me/player/recently-played?limit=10', OWNER_USER_ID);
+            if (rpRes.ok) {
+                const rpData = await rpRes.json();
+                const items = Array.isArray(rpData?.items) ? rpData.items : [];
+                let bestMatch = null;
+                let bestMatchMs = -1;
+                for (const item of items) {
+                    const t = item?.track;
+                    if (!t || !item?.played_at) continue;
+                    const itemArtists = Array.isArray(t.artists) ? t.artists.map(a => a.name).join(', ') : '';
+                    if (normalizeListenKey(t.name, itemArtists) !== targetKey) continue;
+                    const itemMs = new Date(item.played_at).getTime();
+                    if (!Number.isFinite(itemMs) || itemMs < minMatchMs || itemMs > maxMatchMs) continue;
+                    if (itemMs > bestMatchMs) {
+                        bestMatchMs = itemMs;
+                        bestMatch = item;
+                    }
+                }
+                if (bestMatch) {
+                    canonicalPlayedAt = bestMatch.played_at;
+                }
+            }
+        } catch (e) {
+            // Si falla la consulta rápida a recently-played, seguimos con el timestamp estimado
+        }
 
         const row = {
             user_id: OWNER_USER_ID,
-            played_at: safePlayedAt,
+            played_at: canonicalPlayedAt,
             track_name: String(track_name),
             artist_name: String(artist_name),
             album_name: album_name ? String(album_name) : null,
@@ -580,16 +692,12 @@ app.post('/api/spotify-scrobble', async (req, res) => {
             image_url: image_url ? String(image_url) : null
         };
 
-        const filteredRows = await filterNonDuplicateListens([row], OWNER_USER_ID, 60000);
-        if (filteredRows.length > 0) {
-            await supabaseAdminFetch('spotitracker_listens?on_conflict=user_id,played_at', {
-                method: 'POST',
-                headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
-                body: JSON.stringify(filteredRows)
-            });
-        }
-
-        return res.json({ ok: true, inserted: filteredRows.length > 0, row });
+        const { insertedRows } = await insertListensWithDedup([row], OWNER_USER_ID, 60000);
+        return res.json({
+            ok: true,
+            inserted: insertedRows.length > 0,
+            row: insertedRows[0] || row
+        });
     } catch (err) {
         console.error('Error en /api/spotify-scrobble:', err.message);
         return res.status(500).json({ ok: false, error: err.message });
@@ -603,19 +711,31 @@ app.get('/api/spotify-now-playing', async (req, res) => {
     try {
         const [cpRes, rpRes] = await Promise.all([
             spotifyOwnerFetch('https://api.spotify.com/v1/me/player/currently-playing', OWNER_USER_ID),
-            spotifyOwnerFetch('https://api.spotify.com/v1/me/player/recently-played?limit=1', OWNER_USER_ID)
+            spotifyOwnerFetch('https://api.spotify.com/v1/me/player/recently-played?limit=5', OWNER_USER_ID)
         ]);
 
         if (cpRes.status === 401 || rpRes.status === 401) {
             throw new Error('Token de Spotify inválido o revocado tras reintento (401).');
         }
 
+        let recentItems = [];
         let last = null;
         if (rpRes.ok) {
             const rpData = await rpRes.json();
-            last = rpData?.items?.[0] || null;
+            const items = Array.isArray(rpData?.items) ? rpData.items : [];
+            last = items[0] || null;
+            recentItems = items
+                .filter(it => it?.track && it?.played_at)
+                .map(it => ({
+                    track_name: it.track.name || '',
+                    artist_name: Array.isArray(it.track.artists) ? it.track.artists.map(a => a.name).join(', ') : '',
+                    duration_ms: it.track.duration_ms || 0,
+                    spotify_track_id: it.track.id || null,
+                    played_at: it.played_at
+                }));
         }
         const lastPlayedAt = last?.played_at || null;
+        const serverNowMs = Date.now();
 
         if (cpRes.status === 200) {
             const cpData = await cpRes.json();
@@ -635,7 +755,9 @@ app.get('/api/spotify-now-playing', async (req, res) => {
                     progress_ms: cpData.progress_ms || 0,
                     spotify_track_id: track.id || null,
                     played_at: null,
-                    last_played_at: lastPlayedAt
+                    last_played_at: lastPlayedAt,
+                    recent_items: recentItems,
+                    server_now_ms: serverNowMs
                 });
             }
         }
@@ -656,11 +778,20 @@ app.get('/api/spotify-now-playing', async (req, res) => {
                 progress_ms: 0,
                 spotify_track_id: track.id || null,
                 played_at: last.played_at,
-                last_played_at: lastPlayedAt
+                last_played_at: lastPlayedAt,
+                recent_items: recentItems,
+                server_now_ms: serverNowMs
             });
         }
 
-        return res.json({ isPlaying: false, isPaused: false, source: 'none', last_played_at: lastPlayedAt });
+        return res.json({
+            isPlaying: false,
+            isPaused: false,
+            source: 'none',
+            last_played_at: lastPlayedAt,
+            recent_items: recentItems,
+            server_now_ms: serverNowMs
+        });
     } catch (err) {
         console.error('Error en /api/spotify-now-playing:', err.message);
         return res.status(500).json({ isPlaying: false, error: err.message });
@@ -669,7 +800,10 @@ app.get('/api/spotify-now-playing', async (req, res) => {
 
 app.locals.scrobbleHelpers = {
     normalizeListenKey,
+    computeEffectivePairWindowMs,
     filterNonDuplicateListens,
+    cleanupConcurrentDuplicateListens,
+    insertListensWithDedup,
     syncSpotifyRecentlyPlayed
 };
 

@@ -144,32 +144,38 @@ function listensToLastFmTracks(listens) {
 }
 
 function computeTopsFromListens(listens, type = 'tracks', limit = 50) {
+    const normalizedTracks = dedupeScrobbleList(listensToLastFmTracks(Array.isArray(listens) ? listens : []), 60);
     const map = new Map();
-    for (const row of listens) {
+    for (const row of normalizedTracks) {
+        const artistName = row.artist?.name || row.artist?.['#text'] || '';
+        const albumName = row.album?.['#text'] || row.album?.name || '';
+        const trackName = row.name || '';
+        const imageUrl = row.image?.[0]?.['#text'] || null;
+
         let key = '';
         let name = '';
-        let artist = row.artist_name || '';
+        let artist = artistName;
         if (type === 'artists') {
-            name = row.artist_name || 'Desconocido';
+            name = artistName || 'Desconocido';
             key = name.toLowerCase();
             artist = '';
         } else if (type === 'albums') {
-            name = row.album_name || row.track_name || 'Desconocido';
+            name = albumName || trackName || 'Desconocido';
             key = `${name.toLowerCase()}|||${artist.toLowerCase()}`;
         } else {
-            name = row.track_name || 'Desconocido';
+            name = trackName || 'Desconocido';
             key = `${name.toLowerCase()}|||${artist.toLowerCase()}`;
         }
         const existing = map.get(key);
         if (existing) {
             existing.playcount += 1;
-            if (!existing.image_url && row.image_url) existing.image_url = row.image_url;
+            if (!existing.image_url && imageUrl) existing.image_url = imageUrl;
         } else {
             map.set(key, {
                 name,
                 artist,
                 playcount: 1,
-                image_url: row.image_url || null
+                image_url: imageUrl
             });
         }
     }
@@ -1215,7 +1221,18 @@ let unifiedDb = null;
 let isUnifiedDbLoading = false;
 let spotifyDb = null;
 let isSpotifyDbLoading = false;
-function dedupeScrobbleList(tracks, windowSec = 45) {
+function computeFrontendDedupWindowSec(durAms, durBms, maxWindowSec = 60) {
+    const single = (durMs) => {
+        const dSec = Math.floor(Number(durMs || 0) / 1000);
+        if (dSec > 0 && dSec < 60) {
+            return Math.min(maxWindowSec, Math.max(25, dSec - 5));
+        }
+        return Math.min(maxWindowSec, Math.max(35, Math.floor((dSec || 120) * 0.5)));
+    };
+    return Math.min(single(durAms), single(durBms));
+}
+
+function dedupeScrobbleList(tracks, windowSec = 60) {
     if (!Array.isArray(tracks) || tracks.length === 0) return [];
     const norm = (s) => String(s || '')
         .toLowerCase()
@@ -1244,11 +1261,13 @@ function dedupeScrobbleList(tracks, windowSec = 45) {
             ? t.artist
             : (t.artist?.['#text'] || t.artist?.name || '');
         const key = `${norm(t.name)}:::${norm(artistName)}`;
-        const prevUts = lastSeenByTrack.get(key);
-        if (prevUts !== undefined && (uts - prevUts) <= windowSec) {
+        const prev = lastSeenByTrack.get(key);
+        const durMs = Number(t.duration_ms || 0);
+        const effectiveWindow = computeFrontendDedupWindowSec(durMs, prev?.durMs || 0, windowSec);
+        if (prev !== undefined && (uts - prev.uts) <= effectiveWindow) {
             continue;
         }
-        lastSeenByTrack.set(key, uts);
+        lastSeenByTrack.set(key, { uts, durMs });
         kept.push(t);
     }
 
@@ -1267,7 +1286,7 @@ let lastFmRecentDelta = (() => {
         if (raw) {
             const arr = JSON.parse(raw);
             if (Array.isArray(arr)) {
-                const sorted = dedupeScrobbleList(arr, 45);
+                const sorted = dedupeScrobbleList(arr, 60);
                 try { localStorage.setItem('tunetracker_delta_cache', JSON.stringify(sorted)); } catch (_) {}
                 return sorted;
             }
@@ -1276,6 +1295,7 @@ let lastFmRecentDelta = (() => {
     return [];
 })();
 let hasFetchedLastFmDelta = false;
+let hasSyncedFullDeltaThisSession = false;
 let currentRange = 'overall'; // 'overall', 'year-YYYY', 'month-YYYY-M' o Last.fm periods
 let currentType = 'tracks';  // tracks, artists, albums, recent
 let currentLimit = 50;
@@ -2489,16 +2509,26 @@ async function fetchLastFmDelta(force = false) {
                 });
             }
 
-            const baseCutoffUTS = Math.floor(new Date('2026-10-14T21:59:34Z').getTime() / 1000);
-            const cutoffUTS = (maxUTS > 0) ? Math.max(baseCutoffUTS, maxUTS - 3600) : baseCutoffUTS;
+            const baseCutoffUTS = Math.floor(new Date('2026-10-16T00:39:29Z').getTime() / 1000);
+            const doFullSync = !hasSyncedFullDeltaThisSession || maxUTS <= 0;
+            const cutoffUTS = doFullSync ? baseCutoffUTS : Math.max(baseCutoffUTS, maxUTS - 3600);
             await triggerSpotifySync(force);
             const fromIso = new Date(cutoffUTS * 1000).toISOString();
-            const listens = (maxUTS > 0)
-                ? await fetchSupabaseListens({ fromIso, limit: 1000 })
-                : await fetchSupabaseListensSince(fromIso, 5);
+            const listens = doFullSync
+                ? await fetchSupabaseListensSince(fromIso, 10)
+                : await fetchSupabaseListens({ fromIso, limit: 1000 });
             const newTracks = listensToLastFmTracks(listens);
 
-            lastFmRecentDelta = dedupeScrobbleList([...(lastFmRecentDelta || []), ...newTracks], 45);
+            if (doFullSync) {
+                lastFmRecentDelta = dedupeScrobbleList(newTracks, 60);
+                hasSyncedFullDeltaThisSession = true;
+            } else {
+                const olderKept = (lastFmRecentDelta || []).filter(t => {
+                    const u = parseInt(t?.date?.uts || t?.uts, 10) || 0;
+                    return u > 0 && u < cutoffUTS;
+                });
+                lastFmRecentDelta = dedupeScrobbleList([...olderKept, ...newTracks], 60);
+            }
             hasFetchedLastFmDelta = true;
             try {
                 localStorage.setItem('tunetracker_delta_cache', JSON.stringify(lastFmRecentDelta));
@@ -3029,9 +3059,10 @@ function getCachedMonthDailyCounts(year, month) {
 }
 
 async function fetchMonthlyDailyCountsFromLastFm(year, month, periodRange, db) {
-    const { user, key } = getLastFmCredentials();
-    if (!user || !key) return;
-    const memKey = `${user}_${year}_${month}`;
+    if (isDemoMode() || !getCurrentAuthUser()) return;
+    const { user } = getLastFmCredentials();
+    const cacheUser = user || getCurrentAuthUser()?.username || SPOTIFY_OWNER_USER_ID;
+    const memKey = `${cacheUser}_${year}_${month}`;
     if (window.__dailyMonthInFlight[memKey]) return;
     window.__dailyMonthInFlight[memKey] = true;
 
@@ -3039,15 +3070,17 @@ async function fetchMonthlyDailyCountsFromLastFm(year, month, periodRange, db) {
         const daysInMonth = new Date(year, month, 0).getDate();
         const fromIso = new Date(year, month - 1, 1, 0, 0, 0).toISOString();
         const toIso = new Date(year, month - 1, daysInMonth, 23, 59, 59).toISOString();
-        const listens = await fetchSupabaseListens({ fromIso, toIso, limit: 2000 });
-        if (!Array.isArray(listens)) return;
+        const rawListens = await fetchSupabaseListens({ fromIso, toIso, limit: 2000 });
+        if (!Array.isArray(rawListens)) return;
 
+        const deduped = dedupeScrobbleList(listensToLastFmTracks(rawListens), 60);
         const counts = {};
         for (let d = 1; d <= daysInMonth; d++) counts[d] = 0;
 
-        listens.forEach(row => {
-            if (!row?.played_at) return;
-            const d = new Date(row.played_at);
+        deduped.forEach(row => {
+            const uts = parseInt(row?.date?.uts, 10);
+            if (!uts) return;
+            const d = new Date(uts * 1000);
             if (d.getFullYear() === year && (d.getMonth() + 1) === month) {
                 const day = d.getDate();
                 counts[day] = (counts[day] || 0) + 1;
@@ -4074,9 +4107,9 @@ async function recordLiveSpotifyScrobble(trackPayload) {
         });
         if (!res.ok) return null;
         const data = await res.json();
-        if (data?.row) {
+        if (data?.inserted === true && data?.row) {
             const added = listensToLastFmTracks([data.row]);
-            lastFmRecentDelta = dedupeScrobbleList([...(lastFmRecentDelta || []), ...added], 45);
+            lastFmRecentDelta = dedupeScrobbleList([...(lastFmRecentDelta || []), ...added], 60);
             try {
                 localStorage.setItem('tunetracker_delta_cache', JSON.stringify(lastFmRecentDelta));
             } catch (_) {}
@@ -4150,7 +4183,7 @@ async function fetchCurrentlyPlaying() {
 
         const spData = await spRes.json();
         const isPlaying = Boolean(spData?.isPlaying);
-        const nowMs = Date.now();
+        const nowMs = Number.isFinite(Number(spData?.server_now_ms)) ? Number(spData.server_now_ms) : Date.now();
 
         const todayK = localDateKey();
         let dayChanged = false;
@@ -4185,7 +4218,7 @@ async function fetchCurrentlyPlaying() {
             recordLiveSpotifyScrobble(evaluation.scrobbleToRecord).then(() => {
                 refreshLiveData();
             });
-        } else if (evaluation?.finishedUtsChanged || dayChanged) {
+        } else if (evaluation?.shouldSync || evaluation?.finishedUtsChanged || dayChanged) {
             if (liveSyncDelayTimer) {
                 clearTimeout(liveSyncDelayTimer);
                 liveSyncDelayTimer = null;
@@ -4309,11 +4342,17 @@ async function refreshLiveData() {
     }
 }
 window.refreshLiveData = refreshLiveData;
+let _lastBackgroundPollAt = 0;
 function startCurrentlyPlayingPolling() {
     if (currentlyPlayingTimer) clearInterval(currentlyPlayingTimer);
     fetchCurrentlyPlaying();
     currentlyPlayingTimer = setInterval(() => {
-        if (document.visibilityState === 'visible') fetchCurrentlyPlaying();
+        if (document.visibilityState === 'visible') {
+            fetchCurrentlyPlaying();
+        } else if (isAppOwner() && Date.now() - _lastBackgroundPollAt >= 25000) {
+            _lastBackgroundPollAt = Date.now();
+            fetchCurrentlyPlaying();
+        }
     }, 10000);
 
     if (!window.__tuneTrackerPlayingListenersBound) {
@@ -4355,15 +4394,16 @@ async function fetchLastFmGlobalStats(options = {}) {
     const displayUser = user || authUser?.username || DEFAULT_LASTFM_USER;
 
     try {
-        const listens = await fetchSupabaseListens({ limit: 2000 });
-        const uniqueArtists = new Set(listens.map(r => r.artist_name).filter(Boolean)).size;
-        const uniqueAlbums = new Set(listens.map(r => r.album_name).filter(Boolean)).size;
+        const rawListens = await fetchSupabaseListens({ limit: 2000 });
+        const dedupedTracks = dedupeScrobbleList(listensToLastFmTracks(rawListens), 60);
+        const uniqueArtists = new Set(dedupedTracks.map(r => r.artist?.name || r.artist?.['#text']).filter(Boolean)).size;
+        const uniqueAlbums = new Set(dedupedTracks.map(r => r.album?.['#text'] || r.album?.name).filter(Boolean)).size;
 
         if (statStrip) {
             statStrip.classList.remove('d-none');
             statStrip.classList.add('d-flex');
         }
-        if (stripPlaycount) stripPlaycount.textContent = formatNumber(listens.length);
+        if (stripPlaycount) stripPlaycount.textContent = formatNumber(dedupedTracks.length);
         if (stripArtists) stripArtists.textContent = formatNumber(uniqueArtists);
         if (stripAlbums) stripAlbums.textContent = formatNumber(uniqueAlbums);
 
@@ -4371,7 +4411,7 @@ async function fetchLastFmGlobalStats(options = {}) {
             if (userImg) userImg.src = DEFAULT_AVATAR_SVG;
             if (drawerUserImg) drawerUserImg.src = DEFAULT_AVATAR_SVG;
             if (drawerUserName) drawerUserName.textContent = displayUser;
-            if (drawerUserFollowers) drawerUserFollowers.textContent = `${formatNumber(listens.length)} reproducciones sincronizadas`;
+            if (drawerUserFollowers) drawerUserFollowers.textContent = `${formatNumber(dedupedTracks.length)} reproducciones sincronizadas`;
         }
         renderYearsFilter(2021, 1);
     } catch (e) {
@@ -5062,7 +5102,7 @@ async function loadStats(silent = false) {
                 uri: r.uri
             }));
 
-            const combinedRecent = dedupeScrobbleList([...deltaFormatted, ...spotifyFormatted], 45);
+            const combinedRecent = dedupeScrobbleList([...deltaFormatted, ...spotifyFormatted], 60);
 
             if (combinedRecent.length === 0) {
                 statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron reproducciones registradas.</div>';
@@ -5160,7 +5200,7 @@ async function loadStats(silent = false) {
             const listens = await fetchSupabaseListens({ limit: currentLimit });
             loader.classList.add('d-none');
             const livePrefix = currentLiveNowPlayingTrack ? [currentLiveNowPlayingTrack] : [];
-            const tracks = dedupeScrobbleList([...livePrefix, ...listensToLastFmTracks(listens)], 45);
+            const tracks = dedupeScrobbleList([...livePrefix, ...listensToLastFmTracks(listens)], 60);
             if (tracks.length === 0) {
                 statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron reproducciones recientes.</div>';
                 return;
@@ -5284,7 +5324,7 @@ async function loadTimestampRangeStats(user, key, fromUTS, toUTS, emptyLabel) {
         loader.classList.add('d-none');
 
         if (currentType === 'recent') {
-            const tracks = dedupeScrobbleList(listensToLastFmTracks(listens.slice(0, currentLimit)), 45);
+            const tracks = dedupeScrobbleList(listensToLastFmTracks(listens.slice(0, currentLimit)), 60);
             if (tracks.length === 0) {
                 statsList.innerHTML = `<div class="text-center text-secondary py-5">No se encontraron reproducciones registradas en ${emptyLabel}.</div>`;
                 return;
@@ -10227,8 +10267,7 @@ async function getTodayPlays(db) {
     const todayKey = localDateKey();
     const startToday = new Date();
     startToday.setHours(0, 0, 0, 0);
-    const { user, key } = getLastFmCredentials();
-    const hasSource = !!(user && key);
+    const hasSource = !isDemoMode() && !!getCurrentAuthUser();
 
     if (todayPlaysCache.day !== todayKey) todayPlaysCache = { day: todayKey, at: 0, plays: [] };
 
@@ -10237,7 +10276,7 @@ async function getTodayPlays(db) {
         if (Date.now() - todayPlaysCache.at > 90000) {
             try {
                 const listens = await fetchSupabaseListens({ fromIso: startToday.toISOString(), limit: 500 });
-                const dedupedList = dedupeScrobbleList(listensToLastFmTracks(listens), 45);
+                const dedupedList = dedupeScrobbleList(listensToLastFmTracks(listens), 60);
                 todayPlaysCache = {
                     day: todayKey,
                     at: Date.now(),
