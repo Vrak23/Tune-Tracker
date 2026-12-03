@@ -2520,8 +2520,26 @@ async function fetchLastFmDelta(force = false) {
             const newTracks = listensToLastFmTracks(listens);
 
             if (doFullSync) {
-                lastFmRecentDelta = dedupeScrobbleList(newTracks, 60);
-                hasSyncedFullDeltaThisSession = true;
+                const dec1UTS = Math.floor(new Date('2026-12-01T00:00:00Z').getTime() / 1000);
+                const minFetchedUTS = newTracks.reduce((min, t) => {
+                    const u = parseInt(t?.date?.uts || t?.uts, 10) || 0;
+                    return (u > 0 && (min === 0 || u < min)) ? u : min;
+                }, 0);
+                if (newTracks.length > 0) {
+                    const authoritativeFromUTS = minFetchedUTS > 0 ? Math.min(minFetchedUTS, dec1UTS) : dec1UTS;
+                    const olderPreserved = (lastFmRecentDelta || []).filter(t => {
+                        const u = parseInt(t?.date?.uts || t?.uts, 10) || 0;
+                        return u >= baseCutoffUTS && u < authoritativeFromUTS;
+                    });
+                    lastFmRecentDelta = dedupeScrobbleList([...olderPreserved, ...newTracks], 60);
+                    hasSyncedFullDeltaThisSession = true;
+                } else {
+                    const validExisting = (lastFmRecentDelta || []).filter(t => {
+                        const u = parseInt(t?.date?.uts || t?.uts, 10) || 0;
+                        return u >= baseCutoffUTS;
+                    });
+                    lastFmRecentDelta = dedupeScrobbleList(validExisting, 60);
+                }
             } else {
                 const olderKept = (lastFmRecentDelta || []).filter(t => {
                     const u = parseInt(t?.date?.uts || t?.uts, 10) || 0;
