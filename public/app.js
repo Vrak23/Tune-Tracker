@@ -2589,7 +2589,6 @@ async function switchDataSource(source) {
     });
 
     if (stripHoursWrapper) stripHoursWrapper.classList.remove('d-none');
-    if (stripHoursDot) stripHoursDot.classList.remove('d-none');
     if (customDatePickerContainer) customDatePickerContainer.classList.add('d-none');
 
     currentRange = 'overall';
@@ -3273,7 +3272,6 @@ function updateStatStrip() {
     }
 
     if (stripHoursWrapper) stripHoursWrapper.classList.remove('d-none');
-    if (stripHoursDot) stripHoursDot.classList.remove('d-none');
 
     const normalizedSrc = window.TuneTrackerStats?.normalizeSource?.(currentSource) || (currentSource === 'lastfm' ? 'live' : currentSource);
     const activeDb = (normalizedSrc === 'live') ? null : (unifiedDb || spotifyDb);
