@@ -798,7 +798,7 @@ window.openFeatureRequestModal = openFeatureRequestModal;
 async function submitFeatureAccessRequest(feature) {
     const { raw, key } = getCurrentNormalizedUser();
     if (!key) {
-        alert('Primero conecta tu usuario de Last.fm para solicitar acceso.');
+        alert('Inicia sesión con tu cuenta de usuario para solicitar acceso.');
         return;
     }
     const st = getAccessRequestsState();
@@ -1700,7 +1700,7 @@ function renderPeriodSelectOptions(selectedVal = currentRange || 'overall') {
     const isOwner = isAppOwner();
 
     // Si el usuario no es admin y está seleccionada una era, resetear a 'overall'
-    if (!isOwner && (selectedVal === 'era-spotify' || selectedVal === 'era-tidal' || selectedVal === 'era-lastfm')) {
+    if (!isOwner && (selectedVal === 'era-spotify' || selectedVal === 'era-tidal' || selectedVal === 'era-lastfm' || selectedVal === 'era-live')) {
         selectedVal = 'overall';
         currentRange = 'overall';
     }
@@ -1709,6 +1709,15 @@ function renderPeriodSelectOptions(selectedVal = currentRange || 'overall') {
     if (selectedVal === '7day') selectedVal = 'this-week';
     if (selectedVal === '1month') selectedVal = 'last-month';
     if (selectedVal === '6month') selectedVal = 'last-6-months';
+    if (selectedVal === 'era-lastfm') selectedVal = 'era-live';
+
+    const years = window.TuneTrackerStats
+        ? window.TuneTrackerStats.getAvailableYears(unifiedDb, lastFmRecentDelta)
+        : Array.from({ length: Math.max(1, new Date().getFullYear() - 2019 + 1) }, (_, i) => String(new Date().getFullYear() - i));
+
+    const yearOptionsHtml = years.map(y =>
+        `<option value="year-${y}" ${selectedVal === `year-${y}` ? 'selected' : ''}>Año ${y}</option>`
+    ).join('\n            ');
 
     sel.innerHTML = `
         <optgroup label="⚡ Rápido">
@@ -1721,16 +1730,9 @@ function renderPeriodSelectOptions(selectedVal = currentRange || 'overall') {
             ${isOwner ? `
             <option value="era-spotify" class="owner-only-element" ${selectedVal === 'era-spotify' ? 'selected' : ''}>Era Spotify (2019 - Ago 2025)</option>
             <option value="era-tidal" class="owner-only-element" ${selectedVal === 'era-tidal' ? 'selected' : ''}>Era Tidal (Ago 2025 - Jul 2026 ≈)</option>
-            <option value="era-lastfm" class="owner-only-element" ${selectedVal === 'era-lastfm' ? 'selected' : ''}>Nueva Era Last.fm (Ago 2025 - Hoy)</option>
+            <option value="era-live" class="owner-only-element" ${selectedVal === 'era-live' ? 'selected' : ''}>Nueva Era Streaming (Ago 2025 - Hoy)</option>
             ` : ''}
-            <option value="year-2026" ${selectedVal === 'year-2026' ? 'selected' : ''}>Año 2026</option>
-            <option value="year-2025" ${selectedVal === 'year-2025' ? 'selected' : ''}>Año 2025</option>
-            <option value="year-2024" ${selectedVal === 'year-2024' ? 'selected' : ''}>Año 2024</option>
-            <option value="year-2023" ${selectedVal === 'year-2023' ? 'selected' : ''}>Año 2023</option>
-            <option value="year-2022" ${selectedVal === 'year-2022' ? 'selected' : ''}>Año 2022</option>
-            <option value="year-2021" ${selectedVal === 'year-2021' ? 'selected' : ''}>Año 2021</option>
-            <option value="year-2020" ${selectedVal === 'year-2020' ? 'selected' : ''}>Año 2020</option>
-            <option value="year-2019" ${selectedVal === 'year-2019' ? 'selected' : ''}>Año 2019</option>
+            ${yearOptionsHtml}
             <option value="custom" ${selectedVal === 'custom' || (selectedVal && selectedVal.startsWith('dates_')) ? 'selected' : ''}>Rango de Fechas...</option>
         </optgroup>
     `;
@@ -1746,7 +1748,7 @@ function getRangeLabel(range) {
     if (range === '4weeks') return 'Últimas 4 Semanas';
     if (range === 'era-spotify') return 'Era Spotify (2019 - Ago 2025)';
     if (range === 'era-tidal') return 'Era Tidal (Ago 2025 - Jul 2026 ≈ Estimado)';
-    if (range === 'era-lastfm') return 'Nueva Era / Streaming (Ago 2025 - Actualidad)';
+    if (range === 'era-live' || range === 'era-lastfm') return 'Nueva Era / Streaming (Ago 2025 - Actualidad)';
     if (range && range.startsWith('dates_')) {
         const [fromD, toD] = range.replace('dates_', '').split('_to_');
         const [fy, fm, fd] = fromD.split('-');
@@ -1992,6 +1994,11 @@ function setupEventListeners() {
                 if (accountIsOwner) {
                     localStorage.setItem('lastfm_user', account.lastfmUser || DEFAULT_LASTFM_USER);
                     localStorage.setItem('lastfm_key', DEFAULT_LASTFM_KEY);
+                    fetch('/api/auth/owner-session', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ username: rawUsername, password })
+                    }).catch(() => {});
                 } else {
                     localStorage.removeItem('lastfm_user');
                     localStorage.removeItem('lastfm_key');
@@ -2564,37 +2571,38 @@ async function fetchLastFmDelta(force = false) {
 }
 
 async function switchDataSource(source) {
-    if (currentSource === source) return;
-    currentSource = source;
+    const normalized = window.TuneTrackerStats?.normalizeSource?.(source) || (source === 'lastfm' ? 'live' : source);
+    if (currentSource === normalized) return;
+    currentSource = normalized;
 
-    if (source === 'lastfm') {
-        if (stripHoursWrapper) stripHoursWrapper.classList.add('d-none');
-        if (stripHoursDot) stripHoursDot.classList.add('d-none');
-        if (customDatePickerContainer) customDatePickerContainer.classList.add('d-none');
+    const dsLabel = document.getElementById('data-source-label');
+    if (dsLabel) dsLabel.textContent = normalized === 'live' ? 'En Vivo' : 'Unificado';
 
-        renderPeriodSelectOptions(currentRange || 'overall');
-        if (selectMonth) {
-            selectMonth.disabled = true;
-            selectMonth.innerHTML = '<option value="all" selected>Todo el año</option>';
-        }
-        currentRange = 'overall';
-        fetchLastFmGlobalStats();
-    } else {
-        // 'unified' o 'spotify'
-        if (stripHoursWrapper) stripHoursWrapper.classList.remove('d-none');
-        if (stripHoursDot) stripHoursDot.classList.remove('d-none');
-        if (customDatePickerContainer) customDatePickerContainer.classList.add('d-none');
-
-        renderPeriodSelectOptions(currentRange || 'overall');
-        if (selectMonth) {
-            selectMonth.disabled = true;
-            selectMonth.innerHTML = '<option value="all" selected>Todo el año</option>';
-        }
-        currentRange = 'overall';
-        updateStatStrip();
+    if (selectDataSource) {
+        selectDataSource.value = normalized;
     }
 
-    loadStats();
+    document.querySelectorAll('#dropdownDataSource + .dropdown-menu .dropdown-item').forEach(item => {
+        const isLiveItem = (item.getAttribute('onclick') || '').includes("'live'");
+        const shouldBeActive = (normalized === 'live' && isLiveItem) || (normalized !== 'live' && !isLiveItem);
+        item.classList.toggle('active', shouldBeActive);
+    });
+
+    if (stripHoursWrapper) stripHoursWrapper.classList.remove('d-none');
+    if (stripHoursDot) stripHoursDot.classList.remove('d-none');
+    if (customDatePickerContainer) customDatePickerContainer.classList.add('d-none');
+
+    currentRange = 'overall';
+    if (typeof updateLastFmDateLabel === 'function') updateLastFmDateLabel('Todo el tiempo');
+    if (typeof updateLastFmActivePresets === 'function') updateLastFmActivePresets('overall');
+    renderPeriodSelectOptions('overall');
+    if (selectMonth) {
+        selectMonth.disabled = true;
+        selectMonth.innerHTML = '<option value="all" selected>Todo el año</option>';
+    }
+
+    updateStatStrip();
+    await loadStats();
 }
 
 function handleTimePeriodChange(val) {
@@ -2658,12 +2666,12 @@ function handleTimePeriodChange(val) {
             selectMonth.innerHTML = '<option value="all" selected>Todo el periodo</option>';
         }
         currentRange = 'era-spotify';
-    } else if (val === 'era-lastfm') {
+    } else if (val === 'era-live' || val === 'era-lastfm') {
         if (selectMonth) {
             selectMonth.disabled = true;
             selectMonth.innerHTML = '<option value="all" selected>Todo el periodo</option>';
         }
-        currentRange = 'era-lastfm';
+        currentRange = 'era-live';
     } else if (val.startsWith('year-')) {
         const year = val.replace('year-', '');
         updateMonthDropdown(year);
@@ -2913,11 +2921,11 @@ function selectLastFmDatePreset(periodKey) {
             selectMonth.disabled = true;
             selectMonth.value = 'all';
         }
-    } else if (periodKey === 'year-2026') {
-        currentRange = 'year-2026';
-        displayLabel = 'Año 2026';
-        if (selectTimePeriod) selectTimePeriod.value = 'year-2026';
-        updateMonthDropdown(2026);
+    } else if (periodKey === 'current-year') {
+        currentRange = `year-${curY}`;
+        displayLabel = `Año ${curY}`;
+        if (selectTimePeriod) selectTimePeriod.value = `year-${curY}`;
+        updateMonthDropdown(curY);
         if (selectMonth) {
             selectMonth.disabled = false;
             selectMonth.value = 'all';
@@ -2952,10 +2960,10 @@ function selectLastFmDatePreset(periodKey) {
         currentRange = 'era-tidal';
         displayLabel = 'Era Tidal (2025-2026)';
         if (selectTimePeriod) selectTimePeriod.value = 'era-tidal';
-    } else if (periodKey === 'era-lastfm') {
-        currentRange = 'era-lastfm';
-        displayLabel = 'Era Last.fm (2025-Hoy)';
-        if (selectTimePeriod) selectTimePeriod.value = 'era-lastfm';
+    } else if (periodKey === 'era-live' || periodKey === 'era-lastfm') {
+        currentRange = 'era-live';
+        displayLabel = 'Era Streaming (2025-Hoy)';
+        if (selectTimePeriod) selectTimePeriod.value = 'era-live';
     } else {
         currentRange = periodKey;
         displayLabel = periodKey;
@@ -2976,8 +2984,11 @@ function updateLastFmDateLabel(label) {
 }
 
 function updateLastFmActivePresets(periodKey) {
+    const resolvedKey = (periodKey === 'current-year') ? `year-${new Date().getFullYear()}` : periodKey;
     document.querySelectorAll('.lastfm-preset-item').forEach(btn => {
-        if (btn.getAttribute('data-period') === periodKey) {
+        const attr = btn.getAttribute('data-period');
+        const isCurrentYearMatch = attr === 'current-year' && resolvedKey === `year-${new Date().getFullYear()}`;
+        if (attr === periodKey || attr === resolvedKey || isCurrentYearMatch) {
             btn.classList.add('active');
         } else {
             btn.classList.remove('active');
@@ -2985,7 +2996,8 @@ function updateLastFmActivePresets(periodKey) {
     });
 
     document.querySelectorAll('.lastfm-pill-chip').forEach(btn => {
-        if (btn.getAttribute('data-period') === periodKey) {
+        const attr = btn.getAttribute('data-period');
+        if (attr === periodKey || attr === resolvedKey) {
             btn.classList.add('active');
         } else {
             btn.classList.remove('active');
@@ -3006,7 +3018,16 @@ function renderLastFmYearMonthChips() {
     const now = new Date();
     const curYear = now.getFullYear();
     const curMonth = now.getMonth() + 1;
-    const years = ['2026', '2025', '2024', '2023', '2022', '2021', '2020', '2019'];
+    const years = window.TuneTrackerStats
+        ? window.TuneTrackerStats.getAvailableYears(unifiedDb, lastFmRecentDelta, now)
+        : Array.from({ length: Math.max(1, curYear - 2019 + 1) }, (_, i) => String(curYear - i));
+
+    const toInput = document.getElementById('input-date-to');
+    const todayIso = `${curYear}-${String(curMonth).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (toInput) {
+        toInput.max = todayIso;
+        if (!toInput.value) toInput.value = todayIso;
+    }
 
     let selectedYear = curYear;
     if (currentRange && currentRange.startsWith('year-')) {
@@ -3044,8 +3065,10 @@ window.renderLastFmYearMonthChips = renderLastFmYearMonthChips;
 function applyCustomDateRange() {
     const fromInput = document.getElementById('input-date-from');
     const toInput = document.getElementById('input-date-to');
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const from = fromInput?.value || '2019-05-01';
-    const to = toInput?.value || '2026-11-05';
+    const to = toInput?.value || todayIso;
 
     currentRange = `dates_${from}_to_${to}`;
     updateLastFmDateLabel(`${from} → ${to}`);
@@ -3125,250 +3148,52 @@ async function fetchMonthlyDailyCountsFromLastFm(year, month, periodRange, db) {
 function renderCatalogActivityChart(periodRange, db) {
     const container = document.getElementById('catalog-activity-chart-container');
     if (!container) return;
-    if (!db || !db.yearlyTops) {
+
+    const normalizedSrc = window.TuneTrackerStats?.normalizeSource?.(currentSource) || (currentSource === 'lastfm' ? 'live' : currentSource);
+    if (normalizedSrc !== 'live' && (!db || !db.yearlyTops)) {
         container.innerHTML = '';
         return;
     }
 
+    const r = window.TuneTrackerStats?.normalizeRangeKey?.(periodRange) || periodRange;
     const now = new Date();
-    const curYear = now.getFullYear();
-    const curMonth = now.getMonth() + 1;
-    let dataPoints = [];
-    let periodTitle = 'Histórico';
-
-    if (periodRange === 'overall' || !periodRange) {
-        periodTitle = 'Histórico Total (2019 - 2026)';
-        const years = ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026'];
-        dataPoints = years.map(yr => {
-            let p = db.yearlyTops[yr]?.plays || 0;
-            if ((currentSource === 'unified') && yr === '2026' && Array.isArray(lastFmRecentDelta)) {
-                p += lastFmRecentDelta.filter(dt => {
-                    if (!dt.date?.uts) return false;
-                    return new Date(parseInt(dt.date.uts, 10) * 1000).getFullYear() === 2026;
-                }).length;
-            }
-            if ((currentSource === 'unified') && (yr === '2025' || yr === '2026')) {
-                p = Math.max(0, p + getCustomOverrideDeltaPlays(yr));
-            }
-            return {
-                label: yr,
-                fullLabel: yr,
-                plays: p,
-                isActive: yr === String(curYear),
-                filterKey: `year-${yr}`
-            };
-        });
-    } else if (periodRange.startsWith('year-')) {
-        const targetY = periodRange.replace('year-', '');
-        periodTitle = `Año ${targetY}`;
-        const mNames = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-        const yData = db.yearlyTops[targetY]?.months || {};
-        dataPoints = mNames.map((mn, idx) => {
-            const mNum = idx + 1;
-            let p = yData[String(mNum)]?.plays || 0;
-            if ((currentSource === 'unified') && String(targetY) === String(curYear) && Array.isArray(lastFmRecentDelta)) {
-                p += lastFmRecentDelta.filter(dt => {
-                    if (!dt.date?.uts) return false;
-                    const d = new Date(parseInt(dt.date.uts, 10) * 1000);
-                    return d.getFullYear() === curYear && (d.getMonth() + 1) === mNum;
-                }).length;
-            }
-            return {
-                label: mn,
-                fullLabel: `${mn} ${targetY}`,
-                plays: p,
-                isActive: (String(targetY) === String(curYear) && mNum === curMonth),
-                filterKey: `month-${targetY}-${mNum}`
-            };
-        });
-
-        // Sincronizar ajustes personalizados (overrides) para que el total de la derecha coincida al 100% con #strip-playcount
-        if (currentSource === 'unified' && (targetY === '2025' || targetY === '2026')) {
-            const ovrDelta = getCustomOverrideDeltaPlays(targetY);
-            if (ovrDelta !== 0) {
-                const activePts = dataPoints.filter(pt => pt.plays > 0);
-                const sumActive = activePts.reduce((acc, pt) => acc + pt.plays, 0);
-                if (sumActive > 0) {
-                    let distributed = 0;
-                    activePts.forEach((pt, i) => {
-                        if (i === activePts.length - 1) {
-                            pt.plays = Math.max(0, pt.plays + (ovrDelta - distributed));
-                        } else {
-                            const share = Math.round((pt.plays / sumActive) * ovrDelta);
-                            pt.plays = Math.max(0, pt.plays + share);
-                            distributed += share;
-                        }
-                    });
-                }
-            }
+    let cachedDailyMap = null;
+    if (r === 'current-month' || r === 'last-month' || (r && r.startsWith('month-'))) {
+        let targetY = now.getFullYear();
+        let targetM = now.getMonth() + 1;
+        if (r === 'last-month') {
+            const lm = getLastMonthInfo();
+            targetY = parseInt(lm.prevY, 10);
+            targetM = parseInt(lm.prevM, 10);
+        } else if (r.startsWith('month-')) {
+            const parts = r.split('-');
+            targetY = parseInt(parts[1], 10) || targetY;
+            targetM = parseInt(parts[2], 10) || targetM;
         }
-    } else if (periodRange === 'current-month' || periodRange.startsWith('month-')) {
-        let targetY = curYear;
-        let targetM = curMonth;
-        if (periodRange.startsWith('month-')) {
-            const parts = periodRange.split('-');
-            targetY = parseInt(parts[1], 10) || curYear;
-            targetM = parseInt(parts[2], 10) || curMonth;
-        }
-        const mNames = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-        periodTitle = `${mNames[targetM - 1]} ${targetY}`;
-
-        const daysInMonth = new Date(targetY, targetM, 0).getDate();
-        const dailyCounts = {};
-        for (let d = 1; d <= daysInMonth; d++) dailyCounts[d] = 0;
-
-        if (Array.isArray(lastFmRecentDelta)) {
-            lastFmRecentDelta.forEach(dt => {
-                if (!dt.date?.uts) return;
-                const d = new Date(parseInt(dt.date.uts, 10) * 1000);
-                if (d.getFullYear() === targetY && (d.getMonth() + 1) === targetM) {
-                    const day = d.getDate();
-                    dailyCounts[day] = (dailyCounts[day] || 0) + 1;
-                }
-            });
-        }
-
-        const baseMonthPlays = db.yearlyTops[String(targetY)]?.months?.[String(targetM)]?.plays || 0;
-        const recordedLivePlays = Object.values(dailyCounts).reduce((a, b) => a + b, 0);
-        const cachedDaily = getCachedMonthDailyCounts(targetY, targetM);
-        const needsHistoricalDailyFetch = (recordedLivePlays === 0 && baseMonthPlays > 0) || (baseMonthPlays > 0 && recordedLivePlays > 0 && !dailyCounts[1] && !dailyCounts[2]);
-
-        if (cachedDaily) {
-            for (let d = 1; d <= daysInMonth; d++) {
-                if (cachedDaily[d] !== undefined) dailyCounts[d] = cachedDaily[d];
-            }
-        } else if (needsHistoricalDailyFetch) {
+        cachedDailyMap = getCachedMonthDailyCounts(targetY, targetM);
+        const basePlays = normalizedSrc === 'live' ? 0 : (db?.yearlyTops?.[String(targetY)]?.months?.[String(targetM)]?.plays || 0);
+        if (!cachedDailyMap && basePlays > 0) {
             fetchMonthlyDailyCountsFromLastFm(targetY, targetM, periodRange, db);
         }
-
-        const finalRecorded = Object.values(dailyCounts).reduce((a, b) => a + b, 0);
-        const maxDayToShow = (targetY === curYear && targetM === curMonth) ? Math.min(daysInMonth, now.getDate()) : daysInMonth;
-
-        dataPoints = Array.from({ length: maxDayToShow }, (_, i) => {
-            const dayNum = i + 1;
-            let p = dailyCounts[dayNum] || 0;
-            if (!cachedDaily && finalRecorded === 0 && baseMonthPlays > 0) {
-                p = Math.round(baseMonthPlays / daysInMonth);
-            }
-            return {
-                label: `Día ${dayNum}`,
-                fullLabel: `${dayNum} ${mNames[targetM - 1]}`,
-                plays: p,
-                isActive: (targetY === curYear && targetM === curMonth && dayNum === now.getDate())
-            };
-        });
-    } else if (periodRange === 'this-week') {
-        periodTitle = 'Esta Semana';
-        const dNames = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
-        const weekMap = [0, 0, 0, 0, 0, 0, 0];
-        const { fromD, toD } = getThisWeekDateRange();
-
-        if (Array.isArray(lastFmRecentDelta)) {
-            lastFmRecentDelta.forEach(dt => {
-                if (!dt.date?.uts) return;
-                const d = new Date(parseInt(dt.date.uts, 10) * 1000);
-                const iso = d.toISOString().slice(0, 10);
-                if (iso >= fromD && iso <= toD) {
-                    const dayIdx = (d.getDay() + 6) % 7;
-                    weekMap[dayIdx] = (weekMap[dayIdx] || 0) + 1;
-                }
-            });
-        }
-
-        const todayIdx = (now.getDay() + 6) % 7;
-        dataPoints = dNames.map((name, idx) => ({
-            label: name,
-            fullLabel: name,
-            plays: weekMap[idx],
-            isActive: idx === todayIdx
-        }));
-    } else if (periodRange === 'last-month') {
-        const lm = getLastMonthInfo();
-        const mNames = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-        periodTitle = `Mes Pasado (${mNames[lm.prevM - 1]} ${lm.prevY})`;
-        const daysInMonth = new Date(lm.prevY, lm.prevM, 0).getDate();
-        const mPlays = db.yearlyTops[String(lm.prevY)]?.months?.[String(lm.prevM)]?.plays || 0;
-        const cachedDaily = getCachedMonthDailyCounts(lm.prevY, lm.prevM);
-        if (!cachedDaily && mPlays > 0) {
-            fetchMonthlyDailyCountsFromLastFm(lm.prevY, lm.prevM, periodRange, db);
-        }
-        dataPoints = Array.from({ length: daysInMonth }, (_, i) => {
-            const dayNum = i + 1;
-            return {
-                label: `Día ${dayNum}`,
-                fullLabel: `${dayNum} ${mNames[lm.prevM - 1]}`,
-                plays: cachedDaily ? (cachedDaily[dayNum] || 0) : Math.round(mPlays / daysInMonth),
-                isActive: false
-            };
-        });
-    } else if (periodRange === 'last-6-months') {
-        periodTitle = 'Últimos 6 Meses';
-        const mNames = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-        dataPoints = [];
-        for (let i = 5; i >= 0; i--) {
-            const d = new Date(curYear, (curMonth - 1) - i, 1);
-            const y = d.getFullYear();
-            const m = d.getMonth() + 1;
-            let p = db.yearlyTops[String(y)]?.months?.[String(m)]?.plays || 0;
-            if ((currentSource === 'unified') && y === curYear && m === curMonth && Array.isArray(lastFmRecentDelta)) {
-                p += lastFmRecentDelta.filter(dt => {
-                    if (!dt.date?.uts) return false;
-                    const dtDate = new Date(parseInt(dt.date.uts, 10) * 1000);
-                    return dtDate.getFullYear() === curYear && (dtDate.getMonth() + 1) === curMonth;
-                }).length;
-            }
-            dataPoints.push({
-                label: `${mNames[m - 1]} '${String(y).slice(2)}`,
-                fullLabel: `${mNames[m - 1]} ${y}`,
-                plays: p,
-                isActive: (y === curYear && m === curMonth),
-                filterKey: `month-${y}-${m}`
-            });
-        }
-    } else if (periodRange === 'era-spotify') {
-        periodTitle = 'Era Spotify (2019 - 2025)';
-        const years = ['2019', '2020', '2021', '2022', '2023', '2024', '2025'];
-        dataPoints = years.map(yr => ({
-            label: yr,
-            fullLabel: yr,
-            plays: db.yearlyTops[yr]?.plays || 0,
-            isActive: false,
-            filterKey: `year-${yr}`
-        }));
-    } else if (periodRange === 'era-tidal' || periodRange === 'era-lastfm') {
-        periodTitle = periodRange === 'era-tidal' ? 'Era Tidal (2025 - 2026)' : 'Era Last.fm (2025 - Hoy)';
-        const years = ['2025', '2026'];
-        dataPoints = years.map(yr => {
-            let p = db.yearlyTops[yr]?.plays || 0;
-            if ((currentSource === 'unified') && yr === '2026' && Array.isArray(lastFmRecentDelta)) {
-                p += lastFmRecentDelta.filter(dt => {
-                    if (!dt.date?.uts) return false;
-                    return new Date(parseInt(dt.date.uts, 10) * 1000).getFullYear() === 2026;
-                }).length;
-            }
-            return {
-                label: yr,
-                fullLabel: yr,
-                plays: p,
-                isActive: yr === String(curYear),
-                filterKey: `year-${yr}`
-            };
-        });
-    } else {
-        periodTitle = 'Actividad Histórica';
-        const years = ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026'];
-        dataPoints = years.map(yr => ({
-            label: yr,
-            fullLabel: yr,
-            plays: db.yearlyTops[yr]?.plays || 0,
-            isActive: yr === String(curYear),
-            filterKey: `year-${yr}`
-        }));
     }
 
+    const built = window.TuneTrackerStats
+        ? window.TuneTrackerStats.buildChartSeries({
+            db,
+            liveTracks: lastFmRecentDelta,
+            source: normalizedSrc,
+            range: periodRange || 'overall',
+            overrideDeltaFn: typeof getCustomOverrideDeltaPlays === 'function' ? getCustomOverrideDeltaPlays : null,
+            cachedDailyMap,
+            now
+        })
+        : { title: 'Histórico', totalPlays: 0, dataPoints: [] };
+
+    const periodTitle = built.title;
+    const dataPoints = built.dataPoints || [];
+    const totalPlays = built.totalPlays || 0;
     const isDayLevel = dataPoints.some(pt => pt.label && pt.label.startsWith('Día '));
     const listMaxHeight = isDayLevel ? '195px' : '280px';
-    const totalPlays = dataPoints.reduce((sum, pt) => sum + pt.plays, 0);
     const maxPlays = Math.max(1, ...dataPoints.map(pt => pt.plays));
 
     container.classList.remove('d-none');
@@ -3447,17 +3272,14 @@ function updateStatStrip() {
         }
     }
 
-    if (currentSource === 'lastfm') {
-        if (stripHoursWrapper) stripHoursWrapper.classList.add('d-none');
-        return;
-    }
-
     if (stripHoursWrapper) stripHoursWrapper.classList.remove('d-none');
+    if (stripHoursDot) stripHoursDot.classList.remove('d-none');
 
-    const activeDb = (currentSource === 'unified') ? (unifiedDb || spotifyDb) : spotifyDb;
+    const normalizedSrc = window.TuneTrackerStats?.normalizeSource?.(currentSource) || (currentSource === 'lastfm' ? 'live' : currentSource);
+    const activeDb = (normalizedSrc === 'live') ? null : (unifiedDb || spotifyDb);
 
-    if (!activeDb) {
-        if (currentSource === 'unified') {
+    if (normalizedSrc !== 'live' && !activeDb) {
+        if (normalizedSrc === 'unified') {
             setStatValues(71700, 3691, 1676, 3847);
         } else {
             setStatValues(63124, 3192, 1654, 3465);
@@ -3465,187 +3287,25 @@ function updateStatStrip() {
         return;
     }
 
-    const deltaCount = (currentSource === 'unified') ? lastFmRecentDelta.length : 0;
-    const deltaHours = deltaCount * (3.5 / 60);
-
-    // Periodo: Esta semana
-    if (currentRange === 'this-week' || currentRange === '7day') {
-        const { fromD, toD } = getThisWeekDateRange();
-        const rData = getRangeTopData(activeDb, fromD, toD);
-        const thisWeekDelta = (currentSource === 'unified') ? lastFmRecentDelta.filter(t => isDeltaItemInCurrentRange(t, 'this-week')) : [];
-        const extra = thisWeekDelta.length;
-        const extraH = extra * (3.5 / 60);
-        const baseP = rData ? rData.plays : 0;
-        const baseH = rData ? parseFloat(rData.hours || 0) : 0;
-        const deltaArt = new Set(thisWeekDelta.map(t => t.artist?.['#text'] || t.artist?.name).filter(Boolean)).size;
-        const deltaAlb = new Set(thisWeekDelta.map(t => t.album?.['#text'] || t.album?.name).filter(Boolean)).size;
-        setStatValues(baseP + extra, baseH + extraH, (rData?.artists?.length || 0) + deltaArt, (rData?.albums?.length || 0) + deltaAlb, 'esta semana');
-        return;
-    }
-
-    // Periodo: Mes pasado
-    if (currentRange === 'last-month' || currentRange === '1month') {
-        const lm = getLastMonthInfo();
-        const rData = activeDb.yearlyTops?.[lm.prevY]?.months?.[lm.prevM] || getRangeTopData(activeDb, lm.fromD, lm.toD);
-        const lmDelta = (currentSource === 'unified') ? lastFmRecentDelta.filter(t => isDeltaItemInCurrentRange(t, 'last-month')) : [];
-        const extra = lmDelta.length;
-        const extraH = extra * (3.5 / 60);
-        const baseP = rData ? rData.plays : 0;
-        const baseH = rData ? parseFloat(rData.hours || 0) : 0;
-        const deltaArt = new Set(lmDelta.map(t => t.artist?.['#text'] || t.artist?.name).filter(Boolean)).size;
-        const deltaAlb = new Set(lmDelta.map(t => t.album?.['#text'] || t.album?.name).filter(Boolean)).size;
-        setStatValues(baseP + extra, baseH + extraH, (rData?.artists?.length || 0) + deltaArt, (rData?.albums?.length || 0) + deltaAlb, 'mes pasado');
-        return;
-    }
-
-    // Periodo: Hace 6 meses
-    if (currentRange === 'last-6-months' || currentRange === '6month') {
-        const { fromD, toD } = getLast6MonthsRange();
-        const rData = getRangeTopData(activeDb, fromD, toD);
-        const sixMDelta = (currentSource === 'unified') ? lastFmRecentDelta.filter(t => isDeltaItemInCurrentRange(t, 'last-6-months')) : [];
-        const extra = sixMDelta.length;
-        const extraH = extra * (3.5 / 60);
-        const baseP = rData ? rData.plays : 0;
-        const baseH = rData ? parseFloat(rData.hours || 0) : 0;
-        const deltaArt = new Set(sixMDelta.map(t => t.artist?.['#text'] || t.artist?.name).filter(Boolean)).size;
-        const deltaAlb = new Set(sixMDelta.map(t => t.album?.['#text'] || t.album?.name).filter(Boolean)).size;
-        setStatValues(baseP + extra, baseH + extraH, (rData?.artists?.length || 0) + deltaArt, (rData?.albums?.length || 0) + deltaAlb, 'últimos 6 meses');
-        return;
-    }
-
-    // Periodo: Este mes
-    if (currentRange === 'current-month') {
-        const now = new Date();
-        const curY = String(now.getFullYear());
-        const curM = String(now.getMonth() + 1);
-        const mData = activeDb.yearlyTops?.[curY]?.months?.[curM];
-        const mDelta = (currentSource === 'unified') ? lastFmRecentDelta.filter(t => isDeltaItemInCurrentRange(t, `month-${curY}-${curM}`)) : [];
-        const extra = mDelta.length;
-        const extraH = extra * (3.5 / 60);
-        const baseP = mData ? (mData.plays || 0) : 0;
-        const baseH = mData ? (mData.hours ? parseFloat(mData.hours) : (baseP * 3.5 / 60)) : 0;
-        const deltaArtists = new Set(mDelta.map(t => t.artist?.['#text'] || t.artist?.name).filter(Boolean)).size;
-        const deltaAlbums = new Set(mDelta.map(t => t.album?.['#text'] || t.album?.name).filter(Boolean)).size;
-        const artCount = (mData?.artists?.length || 0) + deltaArtists;
-        const albCount = (mData?.albums?.length || 0) + deltaAlbums;
-        setStatValues(baseP + extra, baseH + extraH, artCount, albCount, 'este mes');
-        return;
-    }
-
-    // Periodo: Últimas 4 semanas (28 días)
-    if (currentRange === '4weeks') {
-        const rData = getRangeTopData(activeDb, '2026-09-23', '2026-10-21');
-        if (rData) {
-            const extra = (currentSource === 'unified') ? deltaCount : 0;
-            const extraH = (currentSource === 'unified') ? deltaHours : 0;
-            setStatValues(rData.plays + extra, parseFloat(rData.hours) + extraH, rData.artists.length, rData.albums.length, 'últimas 4 semanas');
-            return;
-        }
-    }
-
-    // Periodo: Era Tidal (Ago 2025 - Jul 2026)
-    if (currentRange === 'era-tidal') {
-        setStatValues(16200, 850, 48, 85, 'era tidal');
-        return;
-    }
-    // Periodo: Era Spotify (2019 - Ago 2025)
-    if (currentRange === 'era-spotify') {
-        const rData = getRangeTopData(activeDb, '2019-05-01', '2025-08-31');
-        if (rData) {
-            setStatValues(rData.plays, parseFloat(rData.hours), rData.artists.length, rData.albums.length, 'era spotify');
-            return;
-        }
-    }
-
-    // Periodo: Nueva Era Last.fm / Otras plataformas (Ago 2025 - Actualidad)
-    if (currentRange === 'era-lastfm') {
-        const rData = getRangeTopData(activeDb, '2025-08-01', '2026-12-31');
-        if (rData) {
-            const extra = (currentSource === 'unified') ? deltaCount : 0;
-            const extraH = (currentSource === 'unified') ? deltaHours : 0;
-            setStatValues(rData.plays + extra, parseFloat(rData.hours) + extraH, rData.artists.length, rData.albums.length, 'era last.fm');
-            return;
-        }
-    }
-
-    // Periodo: Rango de fechas personalizado (dates_YYYY-MM-DD_to_YYYY-MM-DD)
-    if (currentRange && currentRange.startsWith('dates_')) {
-        const [fromD, toD] = currentRange.replace('dates_', '').split('_to_');
-        const rData = (fromD <= '2026-10-14') ? getRangeTopData(activeDb, fromD, toD > '2026-10-14' ? '2026-10-14' : toD) : null;
-        const rangeDelta = (currentSource === 'unified') ? lastFmRecentDelta.filter(t => isDeltaItemInCurrentRange(t, currentRange)) : [];
-        const extra = rangeDelta.length;
-        const extraH = extra * (3.5 / 60);
-        const baseP = rData ? (rData.plays || 0) : 0;
-        const baseH = rData ? parseFloat(rData.hours || 0) : 0;
-
-        const artistSet = new Set((rData?.artists || []).map(a => normalizeKey(a.name)).filter(Boolean));
-        const albumSet = new Set((rData?.albums || []).map(al => normalizeKey(al.name)).filter(Boolean));
-        rangeDelta.forEach(t => {
-            const art = normalizeKey(t.artist?.['#text'] || t.artist?.name || '');
-            const alb = normalizeKey(t.album?.['#text'] || t.album?.name || '');
-            if (art) artistSet.add(art);
-            if (alb) albumSet.add(alb);
+    if (window.TuneTrackerStats) {
+        const stats = window.TuneTrackerStats.computeRangeStats({
+            db: activeDb,
+            liveTracks: lastFmRecentDelta,
+            source: normalizedSrc,
+            range: currentRange || 'overall',
+            tidalEstimates: typeof tidalEstimates !== 'undefined' ? tidalEstimates : null,
+            overrideDeltaFn: typeof getCustomOverrideDeltaPlays === 'function' ? getCustomOverrideDeltaPlays : null,
+            isOwner: typeof isAppOwner === 'function' ? isAppOwner() : false
         });
 
-        setStatValues(baseP + extra, baseH + extraH, artistSet.size, albumSet.size, `${fromD} a ${toD}`);
-        return;
-    }
-
-    // Periodo: Año específico
-    if (currentRange.startsWith('year-')) {
-        const y = currentRange.replace('year-', '');
-        const yData = activeDb.yearlyTops?.[y];
-        if (yData) {
-            const extra = ((y === '2026') ? deltaCount : 0) + ((y === '2025' || y === '2026') ? getCustomOverrideDeltaPlays(y) : 0);
-            const extraH = (y === '2026') ? deltaHours : 0;
-            let artCount = yData.totalArtists || (yData.artists ? yData.artists.length : 0);
-            let albCount = yData.totalAlbums || (yData.albums ? yData.albums.length : 0);
-            if (y === '2026' && currentSource === 'unified') {
-                const deltaArt = new Set(lastFmRecentDelta.map(t => t.artist?.['#text'] || t.artist?.name).filter(Boolean)).size;
-                const deltaAlb = new Set(lastFmRecentDelta.map(t => t.album?.['#text'] || t.album?.name).filter(Boolean)).size;
-                artCount = Math.max(artCount, 294 + deltaArt);
-                albCount = Math.max(albCount, 300 + deltaAlb);
-            }
-            setStatValues((yData.plays || 0) + extra, parseFloat(yData.hours || 0) + extraH, artCount, albCount, `año ${y}`);
-            return;
+        if (normalizedSrc !== 'live' && (currentRange === 'overall' || !currentRange)) {
+            const homeBentoTotal = document.getElementById('home-bento-total-plays');
+            if (homeBentoTotal) homeBentoTotal.textContent = Math.round(stats.plays).toLocaleString('es-ES');
         }
+
+        const labelDesc = typeof getRangeLabel === 'function' ? getRangeLabel(currentRange || 'overall').toLowerCase() : '';
+        setStatValues(stats.plays, stats.hours, stats.uniqueArtists, stats.uniqueAlbums, labelDesc);
     }
-
-    // Periodo: Mes específico (month-YYYY-M)
-    if (currentRange.startsWith('month-')) {
-        const parts = currentRange.split('-');
-        const y = parts[1];
-        const m = parts[2];
-        const mData = activeDb.yearlyTops?.[y]?.months?.[m] || activeDb.yearlyTops?.[y]?.months?.[String(parseInt(m, 10))];
-        const mDelta = (currentSource === 'unified') ? lastFmRecentDelta.filter(t => isDeltaItemInCurrentRange(t, currentRange)) : [];
-        const extra = mDelta.length;
-        const extraH = extra * (3.5 / 60);
-        const baseP = mData ? (mData.plays || 0) : 0;
-        const baseH = mData ? (mData.hours ? parseFloat(mData.hours) : (baseP * 3.5 / 60)) : 0;
-        const baseArt = mData?.artists?.length || 0;
-        const baseAlb = mData?.albums?.length || 0;
-        const deltaArtists = new Set(mDelta.map(t => t.artist?.['#text'] || t.artist?.name).filter(Boolean)).size;
-        const deltaAlbums = new Set(mDelta.map(t => t.album?.['#text'] || t.album?.name).filter(Boolean)).size;
-        setStatValues(baseP + extra, baseH + extraH, baseArt + deltaArtists, baseAlb + deltaAlbums, 'mes');
-        return;
-    }
-
-    // Apartado General / Histórico Total Unificado o Spotify
-    const s = activeDb.summary || {};
-    const totalStreams = (s.validStreams || 0) + deltaCount + getCustomOverrideDeltaPlays(null);
-    const homeBentoTotal = document.getElementById('home-bento-total-plays');
-    if (homeBentoTotal) homeBentoTotal.textContent = totalStreams.toLocaleString('es-ES');
-    const totalHFloat = parseFloat(s.totalHours || 0) + deltaHours;
-
-    // CRÍTICO: Usar los totales reales de s.totalArtists y s.totalAlbums (1,654 y 3,847), NUNCA yearlyTops.overall.artists.length que está acotado a 300!
-    const baseArtists = s.totalArtists || 1654;
-    const baseAlbums = s.totalAlbums || 3847;
-    const deltaArtistCount = (currentSource === 'unified') ? new Set(lastFmRecentDelta.map(t => t.artist?.['#text'] || t.artist?.name).filter(Boolean)).size : 0;
-    const deltaAlbumCount = (currentSource === 'unified') ? new Set(lastFmRecentDelta.map(t => t.album?.['#text'] || t.album?.name).filter(Boolean)).size : 0;
-    const totalArtistsReal = baseArtists + deltaArtistCount;
-    const totalAlbumsReal = baseAlbums + deltaAlbumCount;
-
-    setStatValues(totalStreams, totalHFloat, totalArtistsReal, totalAlbumsReal, 'todo el tiempo');
 }
 
 async function forceAppUpdate() {
@@ -3673,11 +3333,8 @@ async function forceAppUpdate() {
 
 function handleLogout() {
     isVerifiedLastFmOwner = false;
-    fetch('/api/lastfm/session', { method: 'DELETE', keepalive: true })
-        .then(response => {
-            if (!response.ok) console.error(`Last.fm logout returned HTTP ${response.status}`);
-        })
-        .catch(error => console.error('No se pudo cerrar la sesión de Last.fm:', error));
+    fetch('/api/lastfm/session', { method: 'DELETE', keepalive: true }).catch(() => {});
+    fetch('/api/auth/owner-session', { method: 'DELETE', keepalive: true }).catch(() => {});
 
     localStorage.removeItem('spotify_access_token');
     localStorage.removeItem('spotify_refresh_token');
@@ -4697,540 +4354,140 @@ async function loadStats(silent = false) {
     if (loader) loader.classList.add('d-none');
 
     // ====================================================
-    // MODO HISTORIAL EXTENDIDO SPOTIFY (2019 - 2026) / UNIFICADO
     // ====================================================
-    if (currentSource === 'spotify' || currentSource === 'unified') {
-        const activeDb = await getActiveDatabase(true);
-        if (currentSource === 'unified' && (!hasFetchedLastFmDelta || (currentType === 'recent' && silent !== true))) {
-            await fetchLastFmDelta(currentType === 'recent' && silent !== true);
-        }
-        loader.classList.add('d-none');
+    // MOTOR UNIFICADO Y MODO EN VIVO (Spotify + Supabase + Archivo Base)
+    // ====================================================
+    const normalizedSrc = window.TuneTrackerStats?.normalizeSource?.(currentSource) || (currentSource === 'lastfm' ? 'live' : currentSource);
+    const isLiveMode = normalizedSrc === 'live';
 
-        if (!activeDb) {
-            renderErrorState(statsList, 'Error al cargar la biblioteca', 'No se pudo leer la base de datos histórica unificada.', 'loadStats');
-            return;
-        }
+    const activeDb = isLiveMode ? null : await getActiveDatabase(true);
+    if (!isLiveMode && !activeDb) {
+        if (loader) loader.classList.add('d-none');
+        renderErrorState(statsList, 'Error al cargar la biblioteca', 'No se pudo leer la base de datos histórica unificada.', 'loadStats');
+        return;
+    }
 
-        updateStatStrip();
-        updateQuickFilterPills(currentRange);
-        renderCatalogActivityChart(currentRange, activeDb);
+    if (!hasFetchedLastFmDelta || (currentType === 'recent' && silent !== true) || isLiveMode) {
+        await fetchLastFmDelta(currentType === 'recent' && silent !== true);
+    }
+    if (loader) loader.classList.add('d-none');
+
+    if (!isLiveMode && currentSource === 'unified') {
+        await loadTidalEstimates();
+    }
+
+    updateStatStrip();
+    updateQuickFilterPills(currentRange);
+    renderCatalogActivityChart(currentRange, activeDb);
+    if (activeDb) {
         checkArtistMilestones(activeDb);
         initEngagement(activeDb);
+    }
 
-        let topData = activeDb.yearlyTops?.overall;
-        let isDateRange = false;
-        let dateRangeTo = '';
+    const computed = window.TuneTrackerStats
+        ? window.TuneTrackerStats.computeRangeStats({
+            db: activeDb,
+            liveTracks: lastFmRecentDelta,
+            source: normalizedSrc,
+            range: currentRange,
+            tidalEstimates: typeof tidalEstimates !== 'undefined' ? tidalEstimates : null,
+            overrideDeltaFn: typeof getCustomOverrideDeltaPlays === 'function' ? getCustomOverrideDeltaPlays : null,
+            isOwner: typeof isAppOwner === 'function' ? isAppOwner() : false
+        })
+        : null;
 
-        if (currentRange === 'this-week' || currentRange === '7day') {
-            const { fromD, toD } = getThisWeekDateRange();
-            topData = getRangeTopData(activeDb, fromD, toD);
-            isDateRange = true;
-            dateRangeTo = toD;
-        } else if (currentRange === 'last-month' || currentRange === '1month') {
-            const lm = getLastMonthInfo();
-            topData = activeDb.yearlyTops?.[lm.prevY]?.months?.[lm.prevM] || getRangeTopData(activeDb, lm.fromD, lm.toD);
-            isDateRange = true;
-            dateRangeTo = lm.toD;
-        } else if (currentRange === 'last-6-months' || currentRange === '6month') {
-            const { fromD, toD } = getLast6MonthsRange();
-            topData = getRangeTopData(activeDb, fromD, toD);
-            isDateRange = true;
-            dateRangeTo = toD;
-        } else if (currentRange === 'current-month') {
-            const now = new Date();
-            const curY = now.getFullYear();
-            const curM = String(now.getMonth() + 1).padStart(2, '0');
-            const lastDay = new Date(curY, now.getMonth() + 1, 0).getDate();
-            topData = getRangeTopData(activeDb, `${curY}-${curM}-01`, `${curY}-${curM}-${lastDay}`);
-            isDateRange = true;
-            dateRangeTo = `${curY}-${curM}-${lastDay}`;
-        } else if (currentRange === '4weeks') {
-            const now = new Date();
-            const fourWeeksAgo = new Date(now.getTime() - (28 * 24 * 60 * 60 * 1000));
-            const fromD = fourWeeksAgo.toISOString().slice(0, 10);
-            const toD = now.toISOString().slice(0, 10);
-            topData = getRangeTopData(activeDb, fromD, toD);
-            isDateRange = true;
-            dateRangeTo = toD;
-        } else if (currentRange === 'era-tidal') {
-            const tidal = tidalEstimates || await loadTidalEstimates();
-            const tTracks = tidal ? Object.values(tidal.tracks).map(t => ({
-                name: t.name,
-                artist: t.artist,
-                album: t.album,
-                plays: t.plays,
-                uri: null
-            })).sort((a,b) => b.plays - a.plays) : [];
-            const tArtists = tidal ? Object.entries(tidal.artists).map(([name, obj]) => ({
-                name: name,
-                plays: obj.plays
-            })).sort((a,b) => b.plays - a.plays) : [];
-            topData = {
-                plays: 16000,
-                hours: '850',
-                tracks: tTracks,
-                artists: tArtists,
-                albums: []
-            };
-        } else if (currentRange === 'era-spotify') {
-            topData = getRangeTopData(activeDb, '2019-05-01', '2025-08-31');
-        } else if (currentRange === 'era-lastfm') {
-            topData = getRangeTopData(activeDb, '2025-08-01', '2026-12-31');
-            isDateRange = true;
-            dateRangeTo = '2026-12-31';
-        } else if (currentRange && currentRange.startsWith('dates_')) {
-            const [fromD, toD] = currentRange.replace('dates_', '').split('_to_');
-            topData = (fromD <= '2026-10-14')
-                ? getRangeTopData(activeDb, fromD, toD > '2026-10-14' ? '2026-10-14' : toD)
-                : { plays: 0, hours: '0', tracks: [], artists: [], albums: [] };
-            isDateRange = true;
-            dateRangeTo = toD;
-        } else if (currentRange.startsWith('year-')) {
-            const y = currentRange.replace('year-', '');
-            topData = activeDb.yearlyTops?.[y] || activeDb.yearlyTops?.overall;
-        } else if (currentRange.startsWith('month-')) {
-            const parts = currentRange.split('-');
-            const y = parts[1];
-            const m = parts[2];
-            const mData = activeDb.yearlyTops?.[y]?.months?.[m] || activeDb.yearlyTops?.[y]?.months?.[String(parseInt(m, 10))];
-            topData = mData || {
-                plays: 0,
-                hours: '0',
-                tracks: [],
-                artists: [],
-                albums: []
-            };
-        }
-
-        const appliesDelta = (currentSource === 'unified' && lastFmRecentDelta.length > 0 &&
-            (currentRange === 'overall' || currentRange === 'this-week' || currentRange === '7day' || currentRange === 'last-month' || currentRange === '1month' || currentRange === 'last-6-months' || currentRange === '6month' || currentRange.startsWith('year-202') || currentRange.startsWith('month-202') || currentRange === 'current-month' || currentRange === '4weeks' || currentRange === 'era-lastfm' ||
-             (isDateRange && dateRangeTo >= '2025-08-01')));
-
-        if (currentType === 'tracks') {
-            const rawTracks = topData?.tracks || [];
-            if (rawTracks.length === 0 && (!appliesDelta || lastFmRecentDelta.length === 0)) {
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron canciones registradas para este periodo.</div>';
-                return;
-            }
-
-            let combinedTracks = rawTracks.map(t => ({
-                name: t.name,
-                artist: t.artist,
-                album: t.album,
-                plays: t.plays,
-                uri: t.uri
-            }));
-
-            // Integración de Tidal en Tops (Histórico Total, Años 2025/2026 o Meses de esa era)
-            if (currentSource === 'unified' && currentRange !== 'era-tidal') {
-                const tidal = tidalEstimates || await loadTidalEstimates();
-                if (tidal && tidal.tracks) {
-                    const trackMap = new Map();
-                    combinedTracks.forEach(t => {
-                        const key = `${normalizeKey(t.name)}:::${normalizeKey(t.artist || '')}`;
-                        trackMap.set(key, t);
-                    });
-
-                    Object.entries(tidal.tracks).forEach(([k, tEntry]) => {
-                        let addPlays = 0;
-                        if (currentRange === 'overall') {
-                            addPlays = tEntry.plays || 0;
-                        } else if (currentRange === 'year-2025') {
-                            addPlays = tEntry.years?.['2025'] || 0;
-                        } else if (currentRange === 'year-2026') {
-                            addPlays = tEntry.years?.['2026'] || 0;
-                        } else if (currentRange.startsWith('month-2025-')) {
-                            const ym = currentRange.replace('month-', '');
-                            const [cy, cm] = ym.split('-');
-                            const paddedYm = `${cy}-${String(cm).padStart(2, '0')}`;
-                            addPlays = tEntry.months?.[paddedYm] || 0;
-                        } else if (currentRange.startsWith('dates_')) {
-                            const [fromD, toD] = currentRange.replace('dates_', '').split('_to_');
-                            if (tEntry.months) {
-                                Object.entries(tEntry.months).forEach(([ym, cnt]) => {
-                                    // Los meses de 2026 ya contienen los scrobbles unificados de Last.fm en yearlyTops
-                                    if (!ym.startsWith('2025-')) return;
-                                    const mStart = `${ym}-01`;
-                                    const mEnd = `${ym}-31`;
-                                    if (mEnd >= fromD && mStart <= toD) {
-                                        addPlays += cnt;
-                                    }
-                                });
-                            }
-                        }
-
-                        if (addPlays > 0) {
-                            const key = `${normalizeKey(tEntry.name)}:::${normalizeKey(tEntry.artist || '')}`;
-                            if (trackMap.has(key)) {
-                                trackMap.get(key).plays += addPlays;
-                            } else {
-                                const newEntry = {
-                                    name: tEntry.name,
-                                    artist: tEntry.artist,
-                                    album: tEntry.album || '',
-                                    plays: addPlays,
-                                    uri: null
-                                };
-                                trackMap.set(key, newEntry);
-                                combinedTracks.push(newEntry);
-                            }
-                        }
-                    });
-                    combinedTracks.sort((a, b) => b.plays - a.plays);
-                }
-            }
-
-            if (appliesDelta) {
-                const trackMap = new Map();
-                combinedTracks.forEach(t => {
-                    const key = `${normalizeKey(t.name)}:::${normalizeKey(t.artist || '')}`;
-                    trackMap.set(key, t);
-                });
-
-                lastFmRecentDelta.forEach(dt => {
-                    if (!isDeltaItemInCurrentRange(dt, currentRange)) return;
-                    const dtName = dt.name;
-                    const dtArtist = dt.artist ? (dt.artist['#text'] || dt.artist.name || '') : '';
-                    const dtAlbum = dt.album ? (dt.album['#text'] || dt.album.name || '') : '';
-                    const key = `${normalizeKey(dtName)}:::${normalizeKey(dtArtist)}`;
-                    if (trackMap.has(key)) {
-                        trackMap.get(key).plays += 1;
-                    } else {
-                        // Buscar si la pista ya existía en la base de datos principal (búsqueda instantánea O(1))
-                        const baseLookup = activeDb.tracksLookup?.[key];
-                        let baseP = 0;
-                        if (baseLookup) {
-                            baseP = getStaticItemBasePlays('track', dtName, dtArtist, baseLookup, currentRange);
-                        }
-                        const newEntry = {
-                            name: dtName,
-                            artist: dtArtist,
-                            album: dtAlbum,
-                            plays: baseP + 1,
-                            uri: baseLookup?.uri || null
-                        };
-                        trackMap.set(key, newEntry);
-                        combinedTracks.push(newEntry);
-                    }
-                });
-
-                combinedTracks.sort((a, b) => b.plays - a.plays);
-            }
-
-            const tracks = combinedTracks.slice(0, currentLimit).map(t => ({
-                name: t.name,
-                artist: { name: t.artist },
-                album: { name: t.album },
-                playcount: t.plays,
-                uri: t.uri
-            }));
-            currentLoadedItems = tracks;
-            renderTracks(tracks);
+    if (currentType === 'tracks') {
+        const list = computed?.tracks || [];
+        if (list.length === 0) {
+            statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron canciones registradas para este periodo.</div>';
             return;
         }
-
-        if (currentType === 'artists') {
-            const rawArtists = topData?.artists || [];
-            if (rawArtists.length === 0 && (!appliesDelta || lastFmRecentDelta.length === 0)) {
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron artistas registrados para este periodo.</div>';
-                return;
-            }
-
-            let combinedArtists = rawArtists.map(a => ({
-                name: a.name,
-                plays: a.plays
-            }));
-
-            // Integración de Artistas de Tidal en Tops
-            if (currentSource === 'unified' && currentRange !== 'era-tidal') {
-                const tidal = tidalEstimates || await loadTidalEstimates();
-                if (tidal && tidal.artists) {
-                    const artistMap = new Map();
-                    combinedArtists.forEach(a => {
-                        artistMap.set(normalizeKey(a.name), a);
-                    });
-
-                    Object.entries(tidal.artists).forEach(([artName, aEntry]) => {
-                        let addPlays = 0;
-                        if (currentRange === 'overall') {
-                            addPlays = aEntry.plays || 0;
-                        } else if (currentRange === 'year-2025') {
-                            addPlays = aEntry.years?.['2025'] || 0;
-                        } else if (currentRange === 'year-2026') {
-                            addPlays = aEntry.years?.['2026'] || 0;
-                        } else if (currentRange.startsWith('month-2025-')) {
-                            const ym = currentRange.replace('month-', '');
-                            const [cy, cm] = ym.split('-');
-                            const paddedYm = `${cy}-${String(cm).padStart(2, '0')}`;
-                            if (tidal.months?.[paddedYm]?.artists?.[artName]) {
-                                addPlays = tidal.months[paddedYm].artists[artName] || 0;
-                            }
-                        } else if (currentRange.startsWith('dates_')) {
-                            const [fromD, toD] = currentRange.replace('dates_', '').split('_to_');
-                            if (tidal.months) {
-                                Object.entries(tidal.months).forEach(([ym, mObj]) => {
-                                    // Los meses de 2026 ya contienen los scrobbles unificados de Last.fm en yearlyTops
-                                    if (!ym.startsWith('2025-')) return;
-                                    const mStart = `${ym}-01`;
-                                    const mEnd = `${ym}-31`;
-                                    if (mEnd >= fromD && mStart <= toD && mObj.artists?.[artName]) {
-                                        addPlays += mObj.artists[artName];
-                                    }
-                                });
-                            }
-                        }
-
-                        if (addPlays > 0) {
-                            const key = normalizeKey(artName);
-                            if (artistMap.has(key)) {
-                                artistMap.get(key).plays += addPlays;
-                            } else {
-                                const newEntry = { name: artName, plays: addPlays };
-                                artistMap.set(key, newEntry);
-                                combinedArtists.push(newEntry);
-                            }
-                        }
-                    });
-                    combinedArtists.sort((a, b) => b.plays - a.plays);
-                }
-            }
-
-            if (appliesDelta) {
-                const artistMap = new Map();
-                combinedArtists.forEach(a => {
-                    artistMap.set(normalizeKey(a.name), a);
-                });
-
-                lastFmRecentDelta.forEach(dt => {
-                    if (!isDeltaItemInCurrentRange(dt, currentRange)) return;
-                    const dtArtist = dt.artist ? (dt.artist['#text'] || dt.artist.name || '') : '';
-                    if (!dtArtist) return;
-                    const key = normalizeKey(dtArtist);
-                    if (artistMap.has(key)) {
-                        artistMap.get(key).plays += 1;
-                    } else {
-                        const baseArt = activeDb.artistsLookup?.[key];
-                        let baseP = 0;
-                        if (baseArt) {
-                            baseP = getStaticItemBasePlays('artist', dtArtist, '', baseArt, currentRange);
-                        }
-                        const newEntry = { name: dtArtist, plays: baseP + 1 };
-                        artistMap.set(key, newEntry);
-                        combinedArtists.push(newEntry);
-                    }
-                });
-
-                combinedArtists.sort((a, b) => b.plays - a.plays);
-            }
-
-            const artists = combinedArtists.slice(0, currentLimit).map(a => ({
-                name: a.name,
-                playcount: a.plays
-            }));
-            currentLoadedItems = artists;
-            renderArtists(artists);
-            return;
-        }
-
-        if (currentType === 'albums') {
-            const rawAlbums = topData?.albums || [];
-            if (rawAlbums.length === 0 && (!appliesDelta || lastFmRecentDelta.length === 0)) {
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron álbumes registrados para este periodo.</div>';
-                return;
-            }
-
-            let combinedAlbums = rawAlbums.map(al => ({
-                name: al.name,
-                artist: al.artist,
-                plays: al.plays
-            }));
-
-            if (appliesDelta) {
-                const albumMap = new Map();
-                combinedAlbums.forEach(al => {
-                    const key = `${normalizeKey(al.name)}:::${normalizeKey(al.artist || '')}`;
-                    albumMap.set(key, al);
-                });
-
-                lastFmRecentDelta.forEach(dt => {
-                    if (!isDeltaItemInCurrentRange(dt, currentRange)) return;
-                    const dtAlbum = dt.album ? (dt.album['#text'] || dt.album.name || '') : '';
-                    const dtArtist = dt.artist ? (dt.artist['#text'] || dt.artist.name || '') : '';
-                    if (!dtAlbum) return;
-                    const key = `${normalizeKey(dtAlbum)}:::${normalizeKey(dtArtist)}`;
-                    if (albumMap.has(key)) {
-                        albumMap.get(key).plays += 1;
-                    } else {
-                        const baseAlb = activeDb.albumsLookup?.[key];
-                        let baseP = 0;
-                        if (baseAlb) {
-                            baseP = getStaticItemBasePlays('album', dtAlbum, dtArtist, baseAlb, currentRange);
-                        }
-                        const newEntry = { name: dtAlbum, artist: dtArtist, plays: baseP + 1 };
-                        albumMap.set(key, newEntry);
-                        combinedAlbums.push(newEntry);
-                    }
-                });
-
-                combinedAlbums.sort((a, b) => b.plays - a.plays);
-            }
-
-            const albums = combinedAlbums.slice(0, currentLimit).map(al => ({
-                name: al.name,
-                artist: { name: al.artist },
-                playcount: al.plays
-            }));
-            currentLoadedItems = albums;
-            renderAlbums(albums);
-            return;
-        }
-
-        if (currentType === 'recent') {
-            const rawRecent = activeDb.recent || [];
-
-            let deltaFormatted = [];
-            if (currentSource === 'unified' && currentLiveNowPlayingTrack) {
-                deltaFormatted.push({
-                    name: currentLiveNowPlayingTrack.name,
-                    artist: { name: currentLiveNowPlayingTrack.artist?.['#text'] || currentLiveNowPlayingTrack.artist?.name || '' },
-                    album: { name: currentLiveNowPlayingTrack.album?.['#text'] || currentLiveNowPlayingTrack.album?.name || '' },
-                    date: { uts: Math.floor(Date.now() / 1000) },
-                    image: currentLiveNowPlayingTrack.image || [],
-                    uri: null,
-                    '@attr': { nowplaying: 'true' }
-                });
-            }
-            if (currentSource === 'unified' && lastFmRecentDelta.length > 0) {
-                deltaFormatted.push(...lastFmRecentDelta.map(dt => ({
-                    name: dt.name,
-                    artist: { name: dt.artist ? (dt.artist['#text'] || dt.artist.name || '') : '' },
-                    album: { name: dt.album ? (dt.album['#text'] || dt.album.name || '') : '' },
-                    date: dt.date?.uts ? { uts: parseInt(dt.date.uts, 10) } : { uts: Math.floor(Date.now() / 1000) },
-                    image: dt.image || [],
-                    uri: null,
-                    '@attr': dt['@attr']
-                })));
-            }
-
-            const spotifyFormatted = rawRecent.map(r => ({
-                name: r.name,
-                artist: { name: r.artist },
-                album: { name: r.album },
-                date: { uts: Math.floor(new Date(r.ts).getTime() / 1000) },
-                uri: r.uri
-            }));
-
-            const combinedRecent = dedupeScrobbleList([...deltaFormatted, ...spotifyFormatted], 60);
-
-            if (combinedRecent.length === 0) {
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron reproducciones registradas.</div>';
-                return;
-            }
-
-            const recent = combinedRecent.slice(0, currentLimit);
-            currentLoadedItems = recent;
-            renderRecent(recent);
-            return;
-        }
+        const tracks = list.slice(0, currentLimit).map(t => ({
+            name: t.name,
+            artist: { name: t.artist },
+            album: { name: t.album || '' },
+            playcount: String(t.plays),
+            image: t.image_url ? [{ '#text': t.image_url, size: 'extralarge' }] : [],
+            uri: t.uri || null
+        }));
+        currentLoadedItems = tracks;
+        renderTracks(tracks);
         return;
     }
 
-    // ====================================================
-    // MODO EN VIVO LAST.FM
-    // ====================================================
-    const { user, key } = getLastFmCredentials();
-
-    if (!user || !key) {
-        loader.classList.add('d-none');
-        statsList.innerHTML = `
-            <div class="text-center py-5 p-4 rounded border border-danger border-opacity-25 my-3" style="background-color: var(--bg-surface);">
-                <i class="fa-brands fa-lastfm text-danger mb-3" style="font-size: 2.8rem;"></i>
-                <h5 class="fw-bold mb-2">Conecta tu cuenta de Last.fm</h5>
-                <p class="text-secondary small mx-auto mb-3" style="max-width: 420px;">
-                    Inicia sesión con Last.fm para ver tus datos en vivo.
-                </p>
-                <button class="btn btn-sm btn-danger px-3 py-2 rounded-pill fw-semibold" onclick="window.location.assign('/api/lastfm/login')">
-                    <i class="fa-brands fa-lastfm me-1"></i> Iniciar sesión con Last.fm
-                </button>
-            </div>
-        `;
+    if (currentType === 'artists') {
+        const list = computed?.artists || [];
+        if (list.length === 0) {
+            statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron artistas registrados para este periodo.</div>';
+            return;
+        }
+        const artists = list.slice(0, currentLimit).map(a => ({
+            name: a.name,
+            playcount: String(a.plays),
+            image: a.image_url ? [{ '#text': a.image_url, size: 'extralarge' }] : []
+        }));
+        currentLoadedItems = artists;
+        renderArtists(artists);
         return;
     }
 
-    try {
-        // Filtro por mes específico (ej: month-2026-9)
-        if (currentRange.startsWith('month-')) {
-            const parts = currentRange.split('-');
-            const year = parseInt(parts[1], 10);
-            const month = parseInt(parts[2], 10);
-            const fromUTS = Math.floor(new Date(Date.UTC(year, month - 1, 1, 0, 0, 0)).getTime() / 1000);
-            const toUTS = Math.floor(new Date(Date.UTC(year, month, 0, 23, 59, 59)).getTime() / 1000);
-            await loadTimestampRangeStats(user, key, fromUTS, toUTS, `${MONTH_NAMES[month - 1]} de ${year}`);
+    if (currentType === 'albums') {
+        const list = computed?.albums || [];
+        if (list.length === 0) {
+            statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron álbumes registrados para este periodo.</div>';
+            return;
+        }
+        const albums = list.slice(0, currentLimit).map(al => ({
+            name: al.name,
+            artist: { name: al.artist },
+            playcount: String(al.plays),
+            image: al.image_url ? [{ '#text': al.image_url, size: 'extralarge' }] : []
+        }));
+        currentLoadedItems = albums;
+        renderAlbums(albums);
+        return;
+    }
+
+    if (currentType === 'recent') {
+        const liveNow = currentLiveNowPlayingTrack ? [{
+            name: currentLiveNowPlayingTrack.name,
+            artist: { name: currentLiveNowPlayingTrack.artist?.['#text'] || currentLiveNowPlayingTrack.artist?.name || '' },
+            album: { name: currentLiveNowPlayingTrack.album?.['#text'] || currentLiveNowPlayingTrack.album?.name || '' },
+            date: { uts: Math.floor(Date.now() / 1000) },
+            image: currentLiveNowPlayingTrack.image || [],
+            uri: null,
+            '@attr': { nowplaying: 'true' }
+        }] : [];
+
+        const liveHistory = (isLiveMode ? (computed?.liveInRange || lastFmRecentDelta) : lastFmRecentDelta || []).map(dt => ({
+            name: dt.name,
+            artist: { name: dt.artist ? (dt.artist['#text'] || dt.artist.name || '') : '' },
+            album: { name: dt.album ? (dt.album['#text'] || dt.album.name || '') : '' },
+            date: dt.date?.uts ? { uts: parseInt(dt.date.uts, 10) } : { uts: Math.floor(Date.now() / 1000) },
+            image: dt.image || [],
+            duration_ms: dt.duration_ms || 0,
+            uri: null,
+            '@attr': dt['@attr']
+        }));
+
+        const staticRecent = isLiveMode ? [] : (activeDb?.recent || []).map(r => ({
+            name: r.name,
+            artist: { name: r.artist },
+            album: { name: r.album },
+            date: { uts: Math.floor(new Date(r.ts).getTime() / 1000) },
+            uri: r.uri
+        }));
+
+        const combinedRecent = dedupeScrobbleList([...liveNow, ...liveHistory, ...staticRecent], 60);
+        if (combinedRecent.length === 0) {
+            statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron reproducciones registradas.</div>';
             return;
         }
 
-        // Filtro por año específico (ej: year-2026, year-2025)
-        if (currentRange.startsWith('year-')) {
-            const year = parseInt(currentRange.replace('year-', ''), 10);
-            const fromUTS = Math.floor(new Date(Date.UTC(year, 0, 1, 0, 0, 0)).getTime() / 1000);
-            const toUTS = Math.floor(new Date(Date.UTC(year, 11, 31, 23, 59, 59)).getTime() / 1000);
-            await loadTimestampRangeStats(user, key, fromUTS, toUTS, `el año ${year}`);
-            return;
-        }
-
-        let apiPeriod = currentRange;
-        if (apiPeriod === 'this-week') apiPeriod = '7day';
-        else if (apiPeriod === 'last-month') apiPeriod = '1month';
-        else if (apiPeriod === 'last-6-months') apiPeriod = '6month';
-
-        if (currentType === 'tracks' || currentType === 'artists' || currentType === 'albums') {
-            await triggerSpotifySync();
-            const nowMs = Date.now();
-            const periodDaysMap = { '7day': 7, '1month': 30, '3month': 90, '6month': 180, '12month': 365 };
-            const daysBack = periodDaysMap[apiPeriod] || null;
-            const fromIso = daysBack ? new Date(nowMs - daysBack * 86400000).toISOString() : null;
-            const listens = await fetchSupabaseListens({ fromIso, limit: 2000 });
-            loader.classList.add('d-none');
-
-            const aggregated = computeTopsFromListens(listens, currentType, currentLimit);
-            if (aggregated.length === 0) {
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron registros para este periodo.</div>';
-                return;
-            }
-
-            const formatted = aggregated.map(item => ({
-                name: item.name,
-                artist: currentType === 'artists' ? undefined : { name: item.artist },
-                playcount: String(item.playcount),
-                image: item.image_url ? [{ '#text': item.image_url, size: 'extralarge' }] : []
-            }));
-
-            currentLoadedItems = formatted;
-            if (currentType === 'tracks') renderTracks(formatted);
-            else if (currentType === 'artists') renderArtists(formatted);
-            else if (currentType === 'albums') renderAlbums(formatted);
-            return;
-        }
-
-        // 4. RECIENTES (Historial cronológico)
-        if (currentType === 'recent') {
-            await triggerSpotifySync(silent !== true);
-            const listens = await fetchSupabaseListens({ limit: currentLimit });
-            loader.classList.add('d-none');
-            const livePrefix = currentLiveNowPlayingTrack ? [currentLiveNowPlayingTrack] : [];
-            const tracks = dedupeScrobbleList([...livePrefix, ...listensToLastFmTracks(listens)], 60);
-            if (tracks.length === 0) {
-                statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron reproducciones recientes.</div>';
-                return;
-            }
-            currentLoadedItems = tracks;
-            renderRecent(tracks);
-            return;
-        }
-    } catch (err) {
-        console.error('Error al cargar stats:', err);
-        if (loader) loader.classList.add('d-none');
-        renderErrorState(statsList, 'Error de conexión con Last.fm', 'Hubo un inconveniente al consultar las estadísticas en tiempo real de Last.fm.', 'loadStats');
+        const recent = combinedRecent.slice(0, currentLimit);
+        currentLoadedItems = recent;
+        renderRecent(recent);
+        return;
     }
 }
 
@@ -6728,6 +5985,10 @@ function mergeLastFmDeltaIntoInsights(baseInsights, deltaTracks) {
     if (!baseInsights) return null;
     if (!Array.isArray(deltaTracks) || deltaTracks.length === 0) return baseInsights;
 
+    const cutoffIso = window.TuneTrackerStats?.getDbCutoffIso?.(unifiedDb) || '2026-10-16T00:39:28.526Z';
+    const cutoffMs = Date.parse(cutoffIso) || 0;
+    const cutoffLocalDate = new Date(cutoffMs - 5 * 60 * 60 * 1000).toISOString().substring(0, 10);
+
     const merged = JSON.parse(JSON.stringify(baseInsights));
     const rec = merged.records || (merged.records = {});
     const habits = merged.habits || (merged.habits = {});
@@ -6748,11 +6009,11 @@ function mergeLastFmDeltaIntoInsights(baseInsights, deltaTracks) {
     const newDaysAfterCutoff = new Set();
 
     for (const t of deltaTracks) {
-        const uts = parseInt(t?.date?.uts || t?.uts, 10);
-        if (!uts) continue;
+        const tsMs = window.TuneTrackerStats?.extractTimestampMs?.(t) || ((parseInt(t?.date?.uts || t?.uts, 10) || 0) * 1000);
+        if (!tsMs || tsMs <= cutoffMs) continue;
 
         // Misma zona horaria UTC-5 que compute_insights.js
-        const localDate = new Date(uts * 1000 - 5 * 60 * 60 * 1000);
+        const localDate = new Date(tsMs - 5 * 60 * 60 * 1000);
         const dateKey = localDate.toISOString().substring(0, 10);
         const localHour = localDate.getUTCHours();
         const dayOfWeek = localDate.getUTCDay();
@@ -6761,7 +6022,7 @@ function mergeLastFmDeltaIntoInsights(baseInsights, deltaTracks) {
         weekday[dayOfWeek] = (weekday[dayOfWeek] || 0) + 1;
 
         dailyCounts[dateKey] = (dailyCounts[dateKey] || 0) + 1;
-        if (dateKey > '2026-10-14') {
+        if (dateKey > cutoffLocalDate) {
             newDaysAfterCutoff.add(dateKey);
         }
 
@@ -9181,8 +8442,23 @@ function showCloudAlert(message, type = 'info') {
     }, 4500);
 }
 
-function openGoogleDriveModal() {
+async function openGoogleDriveModal() {
     updateCloudUI('active');
+    const clientInput = document.getElementById('gdrive-client-id-input');
+    const savedCid = localStorage.getItem('tunetracker_gdrive_client_id') || '';
+    if (clientInput && savedCid) clientInput.value = savedCid;
+
+    const passWrap = document.getElementById('import-owner-pass-wrap');
+    if (passWrap) {
+        try {
+            const r = await fetch('/api/auth/owner-session', { cache: 'no-store' });
+            const d = r.ok ? await r.json() : { authenticated: false };
+            passWrap.classList.toggle('d-none', Boolean(d.authenticated && d.isOwner));
+        } catch {
+            passWrap.classList.remove('d-none');
+        }
+    }
+
     const modal = bootstrap.Modal.getOrCreateInstance(gdriveModalEl);
     modal.show();
 }
@@ -9356,6 +8632,267 @@ function triggerGoogleDriveAutoSync() {
     }, 1500);
 }
 
+async function ensureOwnerCookieSessionForImport() {
+    const checkRes = await fetch('/api/auth/owner-session', { cache: 'no-store' });
+    const checkData = checkRes.ok ? await checkRes.json() : { authenticated: false };
+    if (checkData.authenticated && checkData.isOwner) return true;
+
+    const passWrap = document.getElementById('import-owner-pass-wrap');
+    const passInput = document.getElementById('import-owner-password-input');
+    if (passWrap) passWrap.classList.remove('d-none');
+
+    const password = passInput?.value || '';
+    if (!password) {
+        if (passInput) passInput.focus();
+        throw new Error('Ingresa tu contraseña de administrador (vrak) para autorizar la subida.');
+    }
+
+    const authUser = getCurrentAuthUser();
+    const username = authUser?.username || 'Vrak';
+    const loginRes = await fetch('/api/auth/owner-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password })
+    });
+    const loginData = await loginRes.json().catch(() => ({}));
+    if (!loginRes.ok || !loginData.ok) {
+        throw new Error(loginData.error || 'Contraseña incorrecta.');
+    }
+    if (passWrap) passWrap.classList.add('d-none');
+    if (passInput) passInput.value = '';
+    return true;
+}
+
+async function handleHistoryImportUpload() {
+    const fileInput = document.getElementById('import-history-file-input');
+    const statusEl = document.getElementById('import-history-status');
+    const btn = document.getElementById('btn-import-history-upload');
+    const files = Array.from(fileInput?.files || []);
+
+    const setStatus = (msg, cls = 'text-secondary') => {
+        if (!statusEl) return;
+        statusEl.className = `small ${cls}`;
+        statusEl.textContent = msg;
+        statusEl.classList.remove('d-none');
+    };
+
+    if (files.length === 0) {
+        setStatus('Selecciona al menos un archivo .csv o .json primero.', 'text-warning');
+        return;
+    }
+
+    if (btn) btn.disabled = true;
+    try {
+        await ensureOwnerCookieSessionForImport();
+        setStatus('Leyendo y validando archivos...', 'text-info');
+
+        const parser = window.TuneTrackerStats?.parseImportedHistoryText;
+        if (!parser) throw new Error('StatsEngine no está cargado.');
+
+        let parsedAll = [];
+        for (const f of files) {
+            const text = await f.text();
+            const items = parser(text, { userId: SPOTIFY_OWNER_USER_ID, minMs: 30000 });
+            parsedAll.push(...items);
+        }
+
+        const deduped = window.TuneTrackerStats.dedupeListenEvents(parsedAll, 60);
+        if (deduped.length === 0) {
+            setStatus('No se encontraron reproducciones válidas en el archivo.', 'text-warning');
+            return;
+        }
+
+        const totalBatches = Math.ceil(deduped.length / 250);
+        let insertedTotal = 0;
+        for (let b = 0; b < totalBatches; b++) {
+            const chunk = deduped.slice(b * 250, (b + 1) * 250);
+            setStatus(`Subiendo lote ${b + 1}/${totalBatches} (${chunk.length} streams)...`, 'text-info');
+            const res = await fetch('/api/import-listens', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ listens: chunk })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+                throw new Error(data.error || `Error HTTP ${res.status}`);
+            }
+            insertedTotal += Number(data.inserted || 0);
+        }
+
+        setStatus(`Listo: ${deduped.length} leídos, ${insertedTotal} nuevos guardados en Supabase.`, 'text-success');
+        if (fileInput) fileInput.value = '';
+        await fetchLastFmDelta(true);
+        updateStatStrip();
+        loadStats(true);
+        if (typeof showEngagementToast === 'function') {
+            showEngagementToast('<i class="fa-solid fa-database text-success"></i>', 'Historial Importado', `Se añadieron ${insertedTotal} streams a Supabase.`);
+        }
+    } catch (err) {
+        console.error('Error importando historial:', err);
+        setStatus(err.message || 'Error al importar historial.', 'text-danger');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+window.handleHistoryImportUpload = handleHistoryImportUpload;
+
+async function copyLastFmWebExtractorSnippet() {
+    const snippet = `(async()=>{const u='Vrak_23',f='2026-10-16',t='2026-11-30',out=[];for(let p=1;p<=200;p++){const r=await fetch('https://www.last.fm/user/'+u+'/library?from='+f+'&to='+t+'&page='+p);const h=await r.text();const d=new DOMParser().parseFromString(h,'text/html');const rows=[...d.querySelectorAll('tr.chartlist-row')];if(!rows.length)break;rows.forEach(tr=>{const name=tr.getAttribute('data-track-name')||tr.querySelector('.chartlist-name a')?.textContent?.trim();const artist=tr.getAttribute('data-artist-name')||tr.querySelector('.chartlist-artist a')?.textContent?.trim();const ts=tr.querySelector('.chartlist-timestamp span')?.getAttribute('title')||'';if(name&&artist&&ts)out.push({track_name:name,artist_name:artist,played_at:ts.replace(/^[A-Za-z]+\\s+/,'')});});if(!d.querySelector('.pagination-next a'))break;}const b=new Blob([JSON.stringify(out,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='lastfm_oct_nov_2026.json';a.click();console.log('Exportados:',out.length);})();`;
+    try {
+        await navigator.clipboard.writeText(snippet);
+        showCloudAlert('Snippet copiado. Ábrelo en F12 → Consola dentro de <strong>last.fm/user/Vrak_23/library</strong> y descargará <code>lastfm_oct_nov_2026.json</code> para subirlo aquí.', 'info');
+    } catch {
+        prompt('Copia este código y ejecútalo en la consola de last.fm/user/Vrak_23/library:', snippet);
+    }
+}
+window.copyLastFmWebExtractorSnippet = copyLastFmWebExtractorSnippet;
+
+async function buildFullPortableBackupPayload() {
+    const listens = await fetchSupabaseListensSince('2020-01-01T00:00:00Z', 50);
+    return {
+        app: 'Tune-Tracker',
+        version: 2,
+        exported_at: new Date().toISOString(),
+        user_id: SPOTIFY_OWNER_USER_ID,
+        total_live_listens: listens.length,
+        listens,
+        curator: {
+            playlist_name: localStorage.getItem('curator_playlist_name') || '',
+            cycle_year: curatorCurrentCycleInfo?.year || '',
+            cycle_half: curatorCurrentCycleInfo?.half || '',
+            selected_tracks: curatorSelectedTracks || []
+        },
+        stream_overrides: typeof getCustomStreamOverrides === 'function' ? getCustomStreamOverrides() : {}
+    };
+}
+
+async function exportFullCloudBackupJson() {
+    try {
+        updateCloudUI('syncing', 'Generando respaldo completo...');
+        const payload = await buildFullPortableBackupPayload();
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `tunetracker_backup_${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showCloudAlert(`Respaldo generado (${payload.total_live_listens} streams vivos). Listo para guardar en Google Drive.`, 'success');
+    } catch (err) {
+        showCloudAlert('Error generando respaldo: ' + err.message, 'danger');
+    } finally {
+        updateCloudUI('active');
+    }
+}
+window.exportFullCloudBackupJson = exportFullCloudBackupJson;
+
+let gdriveAccessToken = null;
+
+async function ensureDriveBackupFolder(accessToken) {
+    const q = encodeURIComponent("name = 'Tune-Tracker Backups' and mimeType = 'application/vnd.google-apps.folder' and trashed = false");
+    const listRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`, {
+        headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    if (!listRes.ok) throw new Error(`Drive search HTTP ${listRes.status}`);
+    const listData = await listRes.json();
+    if (listData.files?.[0]?.id) return listData.files[0].id;
+
+    const createRes = await fetch('https://www.googleapis.com/drive/v3/files', {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            name: 'Tune-Tracker Backups',
+            mimeType: 'application/vnd.google-apps.folder'
+        })
+    });
+    if (!createRes.ok) throw new Error(`No se pudo crear carpeta en Drive (${createRes.status})`);
+    const created = await createRes.json();
+    return created.id;
+}
+
+async function uploadBackupPayloadToGoogleDrive(accessToken, payload) {
+    const folderId = await ensureDriveBackupFolder(accessToken);
+    const filename = `tunetracker_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    const metadata = { name: filename, parents: [folderId], mimeType: 'application/json' };
+    const boundary = 'tunetracker_drive_boundary_' + Date.now();
+    const body =
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
+        `--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(payload)}\r\n` +
+        `--${boundary}--`;
+
+    const uploadRes = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink', {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': `multipart/related; boundary=${boundary}`
+        },
+        body
+    });
+    if (!uploadRes.ok) {
+        const errText = await uploadRes.text();
+        throw new Error(`Error subiendo a Drive (${uploadRes.status}): ${errText}`);
+    }
+    return await uploadRes.json();
+}
+
+function connectGoogleDriveDirect() {
+    const inputEl = document.getElementById('gdrive-client-id-input');
+    const clientId = (inputEl?.value || localStorage.getItem('tunetracker_gdrive_client_id') || '').trim();
+    if (!clientId) {
+        showCloudAlert('Ingresa primero tu Google OAuth Client ID (.apps.googleusercontent.com).', 'warning');
+        return;
+    }
+    localStorage.setItem('tunetracker_gdrive_client_id', clientId);
+
+    if (!window.google?.accounts?.oauth2) {
+        showCloudAlert('Google Identity Services aún está cargando. Espera 2 segundos o usa "Descargar Backup Completo".', 'warning');
+        return;
+    }
+
+    const tokenClient = window.google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: 'https://www.googleapis.com/auth/drive.file',
+        callback: async (resp) => {
+            if (resp?.error || !resp?.access_token) {
+                showCloudAlert('Autorización de Google Drive cancelada o fallida.', 'danger');
+                return;
+            }
+            gdriveAccessToken = resp.access_token;
+            const logoutBtn = document.getElementById('btn-gdrive-logout');
+            if (logoutBtn) logoutBtn.classList.remove('d-none');
+            try {
+                updateCloudUI('syncing', 'Subiendo a Google Drive...');
+                const payload = await buildFullPortableBackupPayload();
+                const fileMeta = await uploadBackupPayloadToGoogleDrive(gdriveAccessToken, payload);
+                localStorage.setItem(CLOUD_LAST_SYNC_KEY, new Date().toISOString());
+                showCloudAlert(`¡Respaldo subido a Google Drive (${fileMeta.name}, ${payload.total_live_listens} streams)!`, 'success');
+            } catch (err) {
+                showCloudAlert(err.message, 'danger');
+            } finally {
+                updateCloudUI('active');
+            }
+        }
+    });
+    tokenClient.requestAccessToken({ prompt: gdriveAccessToken ? '' : 'consent' });
+}
+window.connectGoogleDriveDirect = connectGoogleDriveDirect;
+
+function disconnectGoogleDriveDirect() {
+    if (gdriveAccessToken && window.google?.accounts?.oauth2) {
+        try { window.google.accounts.oauth2.revoke(gdriveAccessToken, () => {}); } catch {}
+    }
+    gdriveAccessToken = null;
+    const logoutBtn = document.getElementById('btn-gdrive-logout');
+    if (logoutBtn) logoutBtn.classList.add('d-none');
+    showCloudAlert('Sesión de Google Drive desconectada.', 'info');
+}
+window.disconnectGoogleDriveDirect = disconnectGoogleDriveDirect;
+
 // ----------------------------------------------------
 // 6. CÁPSULA DEL TIEMPO ("ESTE MES EN LA HISTORIA")
 // ----------------------------------------------------
@@ -9368,7 +8905,10 @@ async function openCapsuleModal() {
     const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
     modal.show();
 
-    const db = await getActiveDatabase();
+    const [db] = await Promise.all([
+        getActiveDatabase(),
+        typeof fetchLastFmDelta === 'function' ? fetchLastFmDelta() : Promise.resolve()
+    ]);
     if (!db || !db.yearlyTops) return;
 
     initCapsuleView(db);
@@ -9380,13 +8920,29 @@ function initCapsuleView(db) {
     if (!nav || !content) return;
 
     const now = new Date();
+    const curYearNum = now.getFullYear();
+    const curYearStr = String(curYearNum);
     const curMonthNum = now.getMonth() + 1;
     const curMonthKey = String(curMonthNum);
     const monthName = MONTH_NAMES[curMonthNum - 1] || 'este mes';
 
-    // Años disponibles con datos para este mes
-    const availableYears = ['2026', '2025', '2024', '2023', '2022', '2021', '2020', '2019'].filter(y => {
-        return db.yearlyTops[y]?.months?.[curMonthKey];
+    const allYears = window.TuneTrackerStats
+        ? window.TuneTrackerStats.getAvailableYears(db, lastFmRecentDelta, now)
+        : ['2026', '2025', '2024', '2023', '2022', '2021', '2020', '2019'];
+
+    const availableYears = allYears.filter(y => {
+        if (db.yearlyTops?.[y]?.months?.[curMonthKey]) return true;
+        if (window.TuneTrackerStats) {
+            const st = window.TuneTrackerStats.computeRangeStats({
+                db,
+                liveTracks: lastFmRecentDelta,
+                source: 'unified',
+                range: `month-${y}-${curMonthKey}`,
+                isOwner: isAppOwner()
+            });
+            return st.plays > 0;
+        }
+        return false;
     });
 
     if (availableYears.length === 0) {
@@ -9395,12 +8951,12 @@ function initCapsuleView(db) {
     }
 
     if (!currentCapsuleYear || !availableYears.includes(currentCapsuleYear)) {
-        currentCapsuleYear = availableYears.find(y => y !== '2026') || availableYears[0];
+        currentCapsuleYear = availableYears.find(y => y !== curYearStr) || availableYears[0];
     }
 
     nav.innerHTML = availableYears.map(y => {
         const isActive = y === currentCapsuleYear;
-        const diff = 2026 - parseInt(y, 10);
+        const diff = curYearNum - parseInt(y, 10);
         const subLabel = diff === 0 ? 'En vivo' : (diff === 1 ? 'Hace 1 año' : `Hace ${diff} años`);
         return `
             <button type="button" class="btn btn-sm ${isActive ? 'btn-brand fw-bold' : 'btn-outline-secondary text-secondary'} rounded-pill px-3 py-1 flex-shrink-0" onclick="selectCapsuleYear('${y}')" style="font-size: 0.76rem;">
@@ -9422,15 +8978,25 @@ function renderCapsuleContent(db, year, monthKey, monthName) {
     const content = document.getElementById('capsule-content-area');
     if (!content) return;
 
+    const merged = window.TuneTrackerStats
+        ? window.TuneTrackerStats.computeRangeStats({
+            db,
+            liveTracks: lastFmRecentDelta,
+            source: 'unified',
+            range: `month-${year}-${monthKey}`,
+            isOwner: isAppOwner()
+        })
+        : null;
+
     const monthData = db.yearlyTops[year]?.months?.[monthKey];
-    if (!monthData) {
+    const topTracks = ((merged?.tracks?.length ? merged.tracks : monthData?.tracks) || []).slice(0, 10);
+    const topArtist = ((merged?.artists?.length ? merged.artists : monthData?.artists) || [])[0];
+    const plays = merged ? merged.plays : (monthData?.plays || topTracks.reduce((acc, t) => acc + (t.plays || 0), 0));
+
+    if (!monthData && !plays) {
         content.innerHTML = `<div class="text-center py-4 text-secondary">Sin datos para ${monthName} ${year}.</div>`;
         return;
     }
-
-    const topTracks = (monthData.tracks || []).slice(0, 10);
-    const topArtist = (monthData.artists || [])[0];
-    const plays = monthData.plays || topTracks.reduce((acc, t) => acc + (t.plays || 0), 0);
 
     const artKey = topArtist ? `artist::${normalizeKey(topArtist.name)}::` : '';
     const topArtistCover = artCache[artKey] || '/logo.svg';
@@ -11088,7 +10654,6 @@ async function hydrateWeeklyTopTags(topArtists, weekBuckets, targetElId) {
         el.innerHTML = '<div class="text-secondary small py-3">No hay suficientes artistas esta semana para calcular géneros.</div>';
         return;
     }
-    const { key } = getLastFmCredentials();
     const palette = ['#c99eff', '#5ba8ff', '#69f0ae', '#f6cbd1', '#fbbf24', '#fb7185'];
     const artistTagMap = new Map();
 
@@ -11121,7 +10686,7 @@ async function hydrateWeeklyTopTags(topArtists, weekBuckets, targetElId) {
     const targetNode = document.getElementById(targetElId);
     if (!targetNode) return;
     if (!topTags.length) {
-        targetNode.innerHTML = '<div class="text-secondary small py-3">Conecta tu API de Last.fm para visualizar la evolución de géneros.</div>';
+        targetNode.innerHTML = '<div class="text-secondary small py-3">Sin suficientes etiquetas de género disponibles para esta semana.</div>';
         return;
     }
 
@@ -12142,11 +11707,13 @@ async function renderHomeHighlights(db) {
             });
         });
 
-        // Sumar scrobbles en vivo de Last.fm que pertenezcan ESTRICTAMENTE a este mes actual
+        // Sumar streams en vivo (Spotify/Supabase) que pertenezcan ESTRICTAMENTE a este mes actual y posteriores al corte
+        const cutoffMs = Date.parse(window.TuneTrackerStats?.getDbCutoffIso?.(db) || db?.summary?.lastStream || '2026-10-16T00:39:28.526Z') || 0;
         if (Array.isArray(lastFmRecentDelta)) {
             lastFmRecentDelta.forEach(dt => {
-                if (!dt.date?.uts) return;
-                const d = new Date(parseInt(dt.date.uts, 10) * 1000);
+                const tsMs = window.TuneTrackerStats?.extractTimestampMs?.(dt) || ((parseInt(dt?.date?.uts || dt?.uts, 10) || 0) * 1000);
+                if (!tsMs || tsMs <= cutoffMs) return;
+                const d = new Date(tsMs);
                 if (String(d.getFullYear()) !== curY || String(d.getMonth() + 1) !== curM) return;
 
                 const dtName = dt.name;
@@ -12700,42 +12267,26 @@ window.promptAndSaveCuratorToCloud = promptAndSaveCuratorToCloud;
 // ====================================================
 
 function getPeriodStatsHelper(db, periodKey) {
-    if (!db || !db.yearlyTops) return { plays: 0, hours: 0, artists: [], label: periodKey };
-    const deltaCount = (currentSource === 'unified') ? lastFmRecentDelta.length : 0;
-    const deltaHours = deltaCount * (3.5 / 60);
-
-    if (periodKey.startsWith('month-')) {
-        const parts = periodKey.split('-');
-        const y = parts[1];
-        const m = parts[2];
-        const mData = db.yearlyTops?.[y]?.months?.[m];
-        if (!mData) return { plays: 0, hours: 0, artists: [], label: `${MONTH_NAMES[parseInt(m,10)-1]} ${y}` };
-        const extra = (y === '2026' && m === '10') ? deltaCount : 0;
-        const extraH = (y === '2026' && m === '10') ? deltaHours : 0;
-        const plays = (mData.plays || 0) + extra;
-        const hours = (parseFloat(mData.hours || 0) || (plays * 3.5 / 60)) + extraH;
+    const label = typeof getRangeLabel === 'function' ? getRangeLabel(periodKey) : periodKey;
+    if (!db && !Array.isArray(lastFmRecentDelta)) return { plays: 0, hours: 0, artists: [], label };
+    if (window.TuneTrackerStats) {
+        const res = window.TuneTrackerStats.computeRangeStats({
+            db,
+            liveTracks: lastFmRecentDelta,
+            source: currentSource,
+            range: periodKey,
+            tidalEstimates: typeof tidalEstimates !== 'undefined' ? tidalEstimates : null,
+            overrideDeltaFn: typeof getCustomOverrideDeltaPlays === 'function' ? getCustomOverrideDeltaPlays : null,
+            isOwner: typeof isAppOwner === 'function' ? isAppOwner() : false
+        });
         return {
-            plays,
-            hours,
-            artists: mData.artists || [],
-            label: `${MONTH_NAMES[parseInt(m, 10) - 1]} ${y}`
-        };
-    } else if (periodKey.startsWith('year-')) {
-        const y = periodKey.replace('year-', '');
-        const yData = db.yearlyTops?.[y];
-        if (!yData) return { plays: 0, hours: 0, artists: [], label: `Año ${y}` };
-        const extra = (y === '2026') ? deltaCount : 0;
-        const extraH = (y === '2026') ? deltaHours : 0;
-        const plays = (yData.plays || 0) + extra;
-        const hours = (parseFloat(yData.hours || 0) || (plays * 3.5 / 60)) + extraH;
-        return {
-            plays,
-            hours,
-            artists: yData.artists || [],
-            label: `Año ${y}`
+            plays: res.plays || 0,
+            hours: res.hours || 0,
+            artists: res.artists || [],
+            label
         };
     }
-    return { plays: 0, hours: 0, artists: [], label: periodKey };
+    return { plays: 0, hours: 0, artists: [], label };
 }
 
 async function openPeriodComparisonModal() {
@@ -12746,23 +12297,41 @@ async function openPeriodComparisonModal() {
 
     const selectA = document.getElementById('compare-period-a');
     const selectB = document.getElementById('compare-period-b');
-    const db = await getActiveDatabase();
+    const [db] = await Promise.all([
+        getActiveDatabase(),
+        typeof fetchLastFmDelta === 'function' ? fetchLastFmDelta() : Promise.resolve()
+    ]);
 
-    if (db && db.yearlyTops && selectA && selectB && !selectA.dataset.populated) {
-        selectA.dataset.populated = 'true';
-        const years = Object.keys(db.yearlyTops).filter(y => /^\d{4}$/.test(y)).sort((a, b) => b.localeCompare(a));
+    if (db && db.yearlyTops && selectA && selectB) {
+        const prevValA = selectA.value;
+        const prevValB = selectB.value;
+        const years = window.TuneTrackerStats
+            ? window.TuneTrackerStats.getAvailableYears(db, lastFmRecentDelta)
+            : Object.keys(db.yearlyTops).filter(y => /^\d{4}$/.test(y)).sort((a, b) => b.localeCompare(a));
+
+        const cutoffMs = Date.parse(window.TuneTrackerStats?.getDbCutoffIso?.(db) || '2026-10-16T00:39:28.526Z') || 0;
+        const liveMonthsSet = new Set();
+        (lastFmRecentDelta || []).forEach(t => {
+            const ms = window.TuneTrackerStats?.extractTimestampMs?.(t) || ((parseInt(t?.date?.uts || t?.uts, 10) || 0) * 1000);
+            if (ms > cutoffMs) {
+                const d = new Date(ms);
+                liveMonthsSet.add(`${d.getFullYear()}-${d.getMonth() + 1}`);
+            }
+        });
+
         const monthOpts = [];
         const yearOpts = [];
 
         years.forEach(y => {
             yearOpts.push(`<option value="year-${y}">Año ${y} completo</option>`);
             const mObj = db.yearlyTops[y]?.months || {};
-            const mKeys = Object.keys(mObj).map(Number).sort((a, b) => b - a);
-            mKeys.forEach(m => {
-                if ((mObj[m]?.plays || 0) > 0) {
+            for (let m = 12; m >= 1; m--) {
+                const hasStatic = (mObj[String(m)]?.plays || 0) > 0;
+                const hasLive = liveMonthsSet.has(`${y}-${m}`);
+                if (hasStatic || hasLive) {
                     monthOpts.push(`<option value="month-${y}-${m}">${MONTH_NAMES[m - 1]} ${y}</option>`);
                 }
-            });
+            }
         });
 
         const optionsHtml = `
@@ -12775,8 +12344,10 @@ async function openPeriodComparisonModal() {
         `;
         selectA.innerHTML = optionsHtml;
         selectB.innerHTML = optionsHtml;
-        if (selectA.options.length > 0) selectA.selectedIndex = 0;
-        if (selectB.options.length > 1) selectB.selectedIndex = 1;
+        if (prevValA && Array.from(selectA.options).some(o => o.value === prevValA)) selectA.value = prevValA;
+        else if (selectA.options.length > 0) selectA.selectedIndex = 0;
+        if (prevValB && Array.from(selectB.options).some(o => o.value === prevValB)) selectB.value = prevValB;
+        else if (selectB.options.length > 1) selectB.selectedIndex = 1;
     }
 
     if (selectA && !selectA.dataset.bound) {
@@ -12798,8 +12369,8 @@ async function runPeriodComparison() {
 
     const selectA = document.getElementById('compare-period-a');
     const selectB = document.getElementById('compare-period-b');
-    const valA = selectA?.value || 'month-2026-10';
-    const valB = selectB?.value || 'month-2026-9';
+    const valA = selectA?.value || `year-${new Date().getFullYear()}`;
+    const valB = selectB?.value || 'month-2026-10';
 
     const db = await getActiveDatabase();
     if (!db) {
@@ -13515,12 +13086,15 @@ function getAnnualWrappedData(db, year = '2026') {
     });
 
     let deltaCount = 0;
+    let deltaMs = 0;
+    const cutoffMs = Date.parse(window.TuneTrackerStats?.getDbCutoffIso?.(db) || db?.summary?.lastStream || '2026-10-16T00:39:28.526Z') || 0;
     (lastFmRecentDelta || []).forEach(t => {
-        const uts = parseInt(t?.date?.uts || t?.uts, 10);
-        if (!uts) return;
-        const d = new Date(uts * 1000);
+        const tsMs = window.TuneTrackerStats?.extractTimestampMs?.(t) || ((parseInt(t?.date?.uts || t?.uts, 10) || 0) * 1000);
+        if (!tsMs || tsMs <= cutoffMs) return;
+        const d = new Date(tsMs);
         if (String(d.getFullYear()) !== String(year)) return;
         deltaCount++;
+        deltaMs += (Number(t.duration_ms || 0) > 0 ? Number(t.duration_ms) : 210000);
         monthlyCounts[d.getMonth()] += 1;
 
         const name = entryName(t);
@@ -13591,8 +13165,9 @@ function getAnnualWrappedData(db, year = '2026') {
     const artists = Array.from(artistMap.values()).sort((a, b) => b.plays - a.plays);
     const albums = Array.from(albumMap.values()).sort((a, b) => b.plays - a.plays);
     const sumTracks = tracks.reduce((acc, t) => acc + (t.plays || 0), 0);
-    const totalStreams = (Number(yData.plays) ? Number(yData.plays) + deltaCount + tidalTrackAdded : 0) || sumTracks;
-    const totalHours = Math.round(Number(yData.hours) ? Number(yData.hours) + ((deltaCount + tidalTrackAdded) * 3.5 / 60) : (totalStreams * 3.5 / 60));
+    const totalStreams = (Number(yData.plays) ? Number(yData.plays) + deltaCount + tidalTrackAdded : (deltaCount + tidalTrackAdded)) || sumTracks;
+    const deltaHours = (deltaMs / 3600000) + (tidalTrackAdded * 3.5 / 60);
+    const totalHours = Math.round(Number(yData.hours) ? Number(yData.hours) + deltaHours : (deltaCount > 0 ? deltaHours : (totalStreams * 3.5 / 60)));
 
     let peakIdx = 0;
     monthlyCounts.forEach((val, idx) => {

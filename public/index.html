@@ -194,13 +194,7 @@
                 </form>
 
                 <!-- Divider -->
-                <div class="auth-divider mb-3">o continúa con</div>
-
-                <!-- Last.fm Direct Login Button -->
-                <button type="button" id="btn-login-with-lastfm" class="btn btn-lastfm-brand w-100 d-flex align-items-center justify-content-center gap-2 mb-2.5">
-                    <i class="fa-brands fa-lastfm fs-5"></i>
-                    <span>Iniciar sesión con Last.fm</span>
-                </button>
+                <div class="auth-divider mb-3">o explora primero</div>
 
                 <!-- Demo Button -->
                 <button type="button" id="btn-login-demo" class="btn btn-demo-cta w-100 d-flex align-items-center justify-content-between mb-0">
@@ -447,11 +441,11 @@
                                     </button>
                                     <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end shadow" aria-labelledby="dropdownDataSource" style="font-size: 0.78rem;">
                                         <li><a class="dropdown-item active" href="javascript:void(0)" onclick="switchDataSource('unified')"><i class="fa-solid fa-check me-1"></i>Unificado (Total)</a></li>
-                                        <li><a class="dropdown-item" href="javascript:void(0)" onclick="switchDataSource('lastfm')"><i class="fa-solid fa-tower-broadcast me-1 text-danger"></i>Last.fm (En Vivo)</a></li>
+                                        <li><a class="dropdown-item" href="javascript:void(0)" onclick="switchDataSource('live')"><i class="fa-solid fa-tower-broadcast me-1 text-success"></i>En Vivo (Spotify / Supabase)</a></li>
                                     </ul>
                                     <select id="select-data-source" class="d-none">
                                         <option value="unified" selected>Unificado (Total)</option>
-                                        <option value="lastfm">Last.fm (En Vivo)</option>
+                                        <option value="live">En Vivo (Spotify / Supabase)</option>
                                     </select>
                                 </div>
 
@@ -469,7 +463,7 @@
                             </div>
                         </div>
 
-                        <!-- Buscador estilo Last.fm a lo largo de la columna de canciones -->
+                        <!-- Buscador a lo largo de la columna de canciones -->
                         <div class="lastfm-search-wrap mb-3 w-100" style="max-width: 100%;">
                             <i class="fa-solid fa-magnifying-glass lastfm-search-icon"></i>
                             <input type="text" id="filter-search-input" class="lastfm-search-input" placeholder="Buscar canciones, artistas o álbumes en este listado..." autocomplete="off">
@@ -487,7 +481,7 @@
 
                         <!-- Footer: Exportar CSV / JSON -->
                         <div class="d-flex align-items-center justify-content-between p-2 rounded-3 mt-2" style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); font-size: 0.72rem;">
-                            <span class="text-secondary"><i class="fa-solid fa-chart-line me-1 text-danger"></i>Catálogo Last.fm Pro</span>
+                            <span class="text-secondary"><i class="fa-solid fa-chart-line me-1 text-danger"></i>Catálogo Tune-Tracker</span>
                             <div class="d-flex align-items-center gap-2">
                                 <span class="text-secondary">Exportar:</span>
                                 <button id="btn-export-csv" class="btn btn-sm btn-link text-success p-0 text-decoration-none" onclick="exportCurrentTop('csv')">
@@ -501,7 +495,7 @@
                         </div>
                     </div>
 
-                    <!-- COLUMNA DERECHA: Sidebar Last.fm (Selector de fechas + Gráficos) -->
+                    <!-- COLUMNA DERECHA: Sidebar (Selector de fechas + Gráficos) -->
                     <div class="lastfm-library-sidebar">
                         <div class="lastfm-sidebar-card">
                             <!-- Header Intervalo de fechas -->
@@ -510,14 +504,14 @@
                                     <i class="fa-regular fa-calendar text-danger me-1"></i>Intervalo de fechas
                                 </span>
 
-                                <!-- Last.fm Date Range Selector Dropdown -->
+                                <!-- Date Range Selector Dropdown -->
                                 <div class="lastfm-date-selector-wrapper">
                                     <button type="button" class="lastfm-date-picker-btn" id="lastfm-date-picker-btn" onclick="toggleLastFmDateMenu()">
                                         <span id="lastfm-date-btn-label">Todo el tiempo</span>
                                         <i class="fa-solid fa-chevron-down small text-secondary"></i>
                                     </button>
 
-                                    <!-- Last.fm Date Dropdown Popover Menu -->
+                                    <!-- Date Dropdown Popover Menu -->
                                     <div id="lastfm-date-dropdown-menu" class="lastfm-date-popover d-none">
                                         <!-- Predeterminados -->
                                         <div class="lastfm-popover-section">
@@ -528,9 +522,9 @@
                                                 <button type="button" class="lastfm-preset-item active" data-period="overall" onclick="selectLastFmDatePreset('overall')">Todo el tiempo</button>
                                                 <button type="button" class="lastfm-preset-item" data-period="current-month" onclick="selectLastFmDatePreset('current-month')">Este mes</button>
                                                 <button type="button" class="lastfm-preset-item" data-period="this-week" onclick="selectLastFmDatePreset('this-week')">Últimos 7 días (Esta semana)</button>
-                                                <button type="button" class="lastfm-preset-item" data-period="last-month" onclick="selectLastFmDatePreset('last-month')">Últimos 30 días (Mes pasado)</button>
+                                                <button type="button" class="lastfm-preset-item" data-period="last-month" onclick="selectLastFmDatePreset('last-month')">Mes pasado</button>
                                                 <button type="button" class="lastfm-preset-item" data-period="last-6-months" onclick="selectLastFmDatePreset('last-6-months')">Últimos 180 días (Hace 6 meses)</button>
-                                                <button type="button" class="lastfm-preset-item" data-period="year-2026" onclick="selectLastFmDatePreset('year-2026')">Últimos 365 días (Año 2026)</button>
+                                                <button type="button" class="lastfm-preset-item" data-period="current-year" onclick="selectLastFmDatePreset('current-year')">Año actual</button>
                                             </div>
                                         </div>
 
@@ -548,7 +542,7 @@
                                                 <div class="d-flex flex-wrap gap-1">
                                                     <button type="button" class="lastfm-pill-chip" onclick="selectLastFmDatePreset('era-spotify')">Era Spotify (2019-2025)</button>
                                                     <button type="button" class="lastfm-pill-chip" onclick="selectLastFmDatePreset('era-tidal')">Era Tidal (2025-2026)</button>
-                                                    <button type="button" class="lastfm-pill-chip" onclick="selectLastFmDatePreset('era-lastfm')">Era Last.fm (2025-Hoy)</button>
+                                                    <button type="button" class="lastfm-pill-chip" onclick="selectLastFmDatePreset('era-live')">Era Streaming (2025-Hoy)</button>
                                                 </div>
                                             </div>
                                         </div>
@@ -562,11 +556,11 @@
                                                 <div class="d-flex align-items-center gap-2">
                                                     <div class="flex-grow-1">
                                                         <label class="lastfm-date-label">Desde</label>
-                                                        <input type="date" id="input-date-from" class="form-control form-control-sm lastfm-date-input text-white" min="2019-05-01" max="2026-12-31" value="2019-05-01">
+                                                        <input type="date" id="input-date-from" class="form-control form-control-sm lastfm-date-input text-white" min="2019-05-01" value="2019-05-01">
                                                     </div>
                                                     <div class="flex-grow-1">
                                                         <label class="lastfm-date-label">Hasta</label>
-                                                        <input type="date" id="input-date-to" class="form-control form-control-sm lastfm-date-input text-white" min="2019-05-01" max="2026-12-31" value="2026-11-05">
+                                                        <input type="date" id="input-date-to" class="form-control form-control-sm lastfm-date-input text-white" min="2019-05-01" value="">
                                                     </div>
                                                 </div>
                                                 <button type="button" id="btn-apply-custom-dates" class="btn btn-sm btn-danger w-100 rounded-pill fw-semibold py-1" style="font-size: 0.74rem;" onclick="applyCustomDateRange()">
@@ -930,17 +924,6 @@
                         </div>
                     </button>
 
-                    <button class="offcanvas-menu-item" id="menu-lastfm-connect" data-bs-dismiss="offcanvas">
-                        <i class="fa-brands fa-lastfm text-danger fs-5"></i>
-                        <div>
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="fw-semibold">Cuenta Last.fm</span>
-                                <span id="drawer-lastfm-status" class="badge bg-secondary bg-opacity-25" style="font-size: 0.65rem;">Conectar</span>
-                            </div>
-                            <small class="text-secondary d-block" style="font-size: 0.73rem;">Scrobbles y Dynamic Island en vivo</small>
-                        </div>
-                    </button>
-
                     <button class="offcanvas-menu-item owner-only-element d-none" id="menu-open-curator" data-bs-dismiss="offcanvas">
                         <i class="fa-solid fa-wand-magic-sparkles text-primary fs-5"></i>
                         <div class="flex-grow-1">
@@ -986,10 +969,10 @@
                         <i class="fa-solid fa-cloud text-success fs-5"></i>
                         <div>
                             <div class="d-flex align-items-center gap-2">
-                                <span class="fw-semibold">Tune Tracker Cloud</span>
+                                <span class="fw-semibold">Nube, Respaldos &amp; Drive</span>
                                 <span id="drawer-gdrive-status" class="badge" style="background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); font-size: 0.65rem;">Activo</span>
                             </div>
-                            <small class="text-secondary d-block" style="font-size: 0.73rem;">Sincronizado en la nube</small>
+                            <small class="text-secondary d-block" style="font-size: 0.73rem;">Supabase, Google Drive e Importador</small>
                         </div>
                     </button>
 
@@ -1016,16 +999,16 @@
         </div>
     </div>
 
-    <!-- Modal: Supabase Cloud Database Sync -->
+    <!-- Modal: Nube Supabase + Respaldos Google Drive + Importador -->
     <div class="modal fade" id="gdriveModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content border" style="background-color: var(--bg-surface); border-color: var(--border-subtle) !important; color: var(--text-primary); border-radius: var(--radius-lg); backdrop-filter: var(--bg-glass-blur); box-shadow: var(--shadow-ambient);">
                 <div class="modal-header border-bottom border-secondary border-opacity-10 py-2.5 px-3">
                     <div class="d-flex align-items-center gap-2">
                         <i class="fa-solid fa-cloud text-success fs-5"></i>
                         <div>
-                            <h6 class="modal-title fw-bold mb-0 text-white" style="font-size: 0.92rem;">Base de Datos en la Nube (Supabase)</h6>
-                            <small class="text-secondary d-block" style="font-size: 0.72rem;">Sincroniza tus Playlists Semestrales, Racha y Ajustes de Streams (Era Tidal)</small>
+                            <h6 class="modal-title fw-bold mb-0 text-white" style="font-size: 0.92rem;">Nube, Google Drive &amp; Importador</h6>
+                            <small class="text-secondary d-block" style="font-size: 0.72rem;">Supabase en vivo, respaldos para Drive e importación de historial</small>
                         </div>
                     </div>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
@@ -1055,12 +1038,12 @@
                             <code class="text-info px-1.5 py-0.5 rounded" style="background: rgba(6, 182, 212, 0.1); font-family: var(--font-mono); font-size: 0.72rem;">public.spotitracker_curator</code>
                         </div>
                         <div class="d-flex justify-content-between align-items-center">
-                            <span class="text-secondary" style="font-size: 0.72rem;">Arquitectura:</span>
-                            <span class="text-white small" style="font-family: var(--font-mono); font-size: 0.70rem;">PostgreSQL REST API + RLS</span>
+                            <span class="text-secondary" style="font-size: 0.72rem;">Streams Vivos:</span>
+                            <span class="text-white small" style="font-family: var(--font-mono); font-size: 0.70rem;">spotitracker_listens + Google Drive Backup</span>
                         </div>
                     </div>
 
-                    <!-- Botones de Acción -->
+                    <!-- Botones de Acción Curador -->
                     <div class="d-flex flex-column gap-2 mb-3">
                         <div class="row g-2">
                             <div class="col-6">
@@ -1079,7 +1062,7 @@
                     </div>
 
                     <!-- Auto-Sync Switch -->
-                    <div class="p-2.5 rounded-3 border d-flex align-items-center justify-content-between" style="background-color: rgba(255, 255, 255, 0.02); border-color: var(--border-subtle) !important;">
+                    <div class="p-2.5 mb-3 rounded-3 border d-flex align-items-center justify-content-between" style="background-color: rgba(255, 255, 255, 0.02); border-color: var(--border-subtle) !important;">
                         <div>
                             <div class="fw-semibold text-white small" style="font-size: 0.78rem;">Sincronización Automática</div>
                             <small class="text-secondary d-block" style="font-size: 0.70rem;">Guardar en la nube automáticamente al modificar o mover canciones</small>
@@ -1087,6 +1070,71 @@
                         <div class="form-check form-switch mb-0">
                             <input class="form-check-input" type="checkbox" id="gdrive-autosync-toggle" checked>
                         </div>
+                    </div>
+
+                    <!-- Sección: Importador de Historial a Supabase (Oct-Nov / CSV / Spotify ZIP) -->
+                    <div class="p-2.5 mb-3 rounded-3 border" style="background-color: rgba(59, 130, 246, 0.06); border-color: rgba(59, 130, 246, 0.25) !important;">
+                        <div class="d-flex align-items-center justify-content-between mb-1.5">
+                            <span class="fw-bold text-info small" style="font-size: 0.78rem;">
+                                <i class="fa-solid fa-file-import me-1.5"></i>Importar Historial a Supabase
+                            </span>
+                            <span class="badge bg-info bg-opacity-20 text-info" style="font-size: 0.62rem;">CSV · Spotify JSON</span>
+                        </div>
+                        <p class="text-secondary mb-2" style="font-size: 0.70rem; line-height: 1.35;">
+                            Recupera tramos antiguos (ej. 16 oct – 30 nov) subiendo un CSV de Last.fm (<code class="text-info">lastfmstats</code> / <code class="text-info">lastfm-to-csv</code>), <code class="text-info">Streaming_History_Audio_*.json</code> de Spotify o un backup de Tune-Tracker.
+                        </p>
+                        <div class="d-flex flex-column gap-2">
+                            <input type="file" id="import-history-file-input" class="form-control form-control-sm bg-black text-white border-secondary border-opacity-25" accept=".csv,.json,text/csv,application/json" multiple>
+                            <div id="import-owner-pass-wrap" class="d-none">
+                                <input type="password" id="import-owner-password-input" class="form-control form-control-sm bg-black text-white border-secondary border-opacity-25" placeholder="Contraseña de administrador (vrak) para autorizar subida">
+                            </div>
+                            <div class="row g-2">
+                                <div class="col-7">
+                                    <button type="button" id="btn-import-history-upload" class="btn btn-sm btn-info text-dark fw-bold w-100 py-1.5" style="font-size: 0.74rem;" onclick="handleHistoryImportUpload()">
+                                        <i class="fa-solid fa-upload me-1"></i>Subir a Supabase
+                                    </button>
+                                </div>
+                                <div class="col-5">
+                                    <button type="button" class="btn btn-sm btn-outline-light w-100 py-1.5" style="font-size: 0.72rem;" onclick="copyLastFmWebExtractorSnippet()">
+                                        <i class="fa-solid fa-code me-1"></i>Extractor Web
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="import-history-status" class="small text-secondary d-none" style="font-size: 0.70rem;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Sección: Respaldo Completo Portátil / Google Drive -->
+                    <div class="p-2.5 rounded-3 border" style="background-color: rgba(16, 185, 129, 0.05); border-color: rgba(16, 185, 129, 0.22) !important;">
+                        <div class="d-flex align-items-center justify-content-between mb-1.5">
+                            <span class="fw-bold text-success small" style="font-size: 0.78rem;">
+                                <i class="fa-brands fa-google-drive me-1.5"></i>Respaldo Completo (Google Drive)
+                            </span>
+                            <span class="badge bg-success bg-opacity-20 text-success" style="font-size: 0.62rem;">5 TB Drive Ready</span>
+                        </div>
+                        <p class="text-secondary mb-2" style="font-size: 0.70rem; line-height: 1.35;">
+                            Descarga una copia portátil con todos tus streams vivos, curador y ajustes para guardar en tu carpeta <strong>Tune-Tracker Backups</strong> de Google Drive, o conéctalo directo con tu Client ID OAuth.
+                        </p>
+                        <div class="d-flex gap-2 mb-2">
+                            <button type="button" class="btn btn-sm btn-outline-success flex-grow-1 py-1.5 fw-semibold" style="font-size: 0.74rem;" onclick="exportFullCloudBackupJson()">
+                                <i class="fa-solid fa-file-export me-1"></i>Descargar Backup Completo (.json)
+                            </button>
+                        </div>
+                        <details style="font-size: 0.71rem;">
+                            <summary class="text-secondary" style="cursor: pointer;">Opcional: Conexión directa por OAuth de Google Drive</summary>
+                            <div class="mt-2 d-flex flex-column gap-2">
+                                <div class="input-group input-group-sm">
+                                    <input type="text" id="gdrive-client-id-input" class="form-control bg-black text-white border-secondary border-opacity-25" placeholder="Google OAuth Client ID (.apps.googleusercontent.com)">
+                                    <button type="button" id="btn-gdrive-save-id" class="btn btn-outline-secondary">Guardar</button>
+                                </div>
+                                <div class="d-flex gap-2">
+                                    <button type="button" id="btn-gdrive-auth" class="btn btn-sm btn-outline-light flex-grow-1" style="font-size: 0.72rem;" onclick="connectGoogleDriveDirect()">
+                                        <i class="fa-brands fa-google me-1"></i><span id="btn-gdrive-auth-text">Conectar y Subir a Drive</span>
+                                    </button>
+                                    <button type="button" id="btn-gdrive-logout" class="btn btn-sm btn-outline-danger d-none" style="font-size: 0.72rem;" onclick="disconnectGoogleDriveDirect()">Salir</button>
+                                </div>
+                            </div>
+                        </details>
                     </div>
 
                     <div id="gdrive-alert" class="alert d-none py-1.5 px-2.5 small mt-3 mb-0" style="font-size: 0.74rem;"></div>
@@ -1433,7 +1481,7 @@
                             <i class="fa-solid fa-plus-circle text-success me-1"></i>Aprobar usuario directamente:
                         </label>
                         <div class="d-flex gap-2">
-                            <input type="text" id="admin-manual-user-input" class="form-control form-control-sm bg-black text-white border-secondary border-opacity-30" placeholder="Usuario de Last.fm del amigo...">
+                            <input type="text" id="admin-manual-user-input" class="form-control form-control-sm bg-black text-white border-secondary border-opacity-30" placeholder="Nombre de usuario del amigo...">
                             <button type="button" class="btn btn-sm btn-success rounded-pill px-3 fw-semibold text-nowrap" onclick="adminManualGrantAll()">
                                 <i class="fa-solid fa-check me-1"></i>Aprobar Todo
                             </button>
@@ -1465,9 +1513,12 @@
     <!-- Firebase SDK (Compat) -->
     <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+    <!-- Google Identity Services (Opcional para respaldo directo en Google Drive) -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
         <!-- App Logic -->
+    <script src="/stats-engine.js?v=1"></script>
     <script src="/live-scrobble.js?v=2"></script>
-    <script src="/app.js?v=99"></script>
+    <script src="/app.js?v=100"></script>
 
     <!-- Barra de Navegación Inferior Móvil (Bottom Navigation Bar) -->
     <nav id="bottom-nav-bar" class="bottom-nav-bar d-none">

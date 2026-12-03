@@ -3,7 +3,7 @@ const querystring = require('querystring');
 const crypto = require('crypto');
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '2mb' }));
 
 const SUPABASE_URL = process.env.SUPABASE_PROJECT_URL || 'https://znbihwazambtwjwizmsn.supabase.co';
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -11,14 +11,24 @@ const OWNER_USER_ID = process.env.LASTFM_OWNER_USER || 'Vrak_23';
 const LASTFM_API_KEY = process.env.LASTFM_API_KEY || '82a251af624ca33e3d59215313af74c2';
 const LASTFM_SHARED_SECRET = process.env.LASTFM_SHARED_SECRET;
 const LASTFM_OWNER_USER = (process.env.LASTFM_OWNER_USER || 'Vrak_23').toLowerCase();
+const OWNER_COOKIE_NAME = 'tunetracker_owner_session';
 const LASTFM_SESSION_COOKIE = 'tunetracker_lastfm_session';
 const LASTFM_STATE_COOKIE = 'tunetracker_lastfm_state';
 const LASTFM_SESSION_MAX_AGE = 7 * 24 * 60 * 60;
 
+function getOwnerSessionSecret() {
+    return LASTFM_SHARED_SECRET || SUPABASE_SERVICE_KEY || process.env.OWNER_SESSION_SECRET || '';
+}
+
 function getCookie(req, name) {
     const cookieHeader = req.headers.cookie || '';
     const cookie = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith(`${name}=`));
-    return cookie ? cookie.slice(name.length + 1) : null;
+    if (!cookie) return null;
+    try {
+        return decodeURIComponent(cookie.slice(name.length + 1));
+    } catch {
+        return cookie.slice(name.length + 1);
+    }
 }
 
 function makeCookie(req, name, value, maxAge, path = '/api/lastfm') {
@@ -36,15 +46,24 @@ function signLastFmSession(username) {
     return `${payload}.${signature}`;
 }
 
-function readLastFmSession(req) {
-    if (!LASTFM_SHARED_SECRET) return null;
+function signOwnerSession(username) {
+    const secret = getOwnerSessionSecret();
+    if (!secret) return null;
+    const payload = Buffer.from(JSON.stringify({
+        username,
+        isOwner: true,
+        expiresAt: Date.now() + LASTFM_SESSION_MAX_AGE * 1000
+    })).toString('base64url');
+    const signature = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+    return `${payload}.${signature}`;
+}
 
-    const token = getCookie(req, LASTFM_SESSION_COOKIE);
-    if (!token) return null;
+function readSignedToken(token, secret) {
+    if (!secret || !token) return null;
     const [payload, signature, extra] = token.split('.');
     if (!payload || !signature || extra) return null;
 
-    const expected = crypto.createHmac('sha256', LASTFM_SHARED_SECRET).update(payload).digest();
+    const expected = crypto.createHmac('sha256', secret).update(payload).digest();
     let received;
     try {
         received = Buffer.from(signature, 'base64url');
@@ -60,6 +79,32 @@ function readLastFmSession(req) {
     } catch (error) {
         return null;
     }
+}
+
+function readLastFmSession(req) {
+    return readSignedToken(getCookie(req, LASTFM_SESSION_COOKIE), LASTFM_SHARED_SECRET);
+}
+
+function readOwnerSession(req) {
+    const ownerSess = readSignedToken(getCookie(req, OWNER_COOKIE_NAME), getOwnerSessionSecret());
+    if (ownerSess?.isOwner === true) return ownerSess;
+    const lfmSess = readLastFmSession(req);
+    if (lfmSess?.username?.toLowerCase() === LASTFM_OWNER_USER) {
+        return { username: lfmSess.username, isOwner: true, expiresAt: lfmSess.expiresAt };
+    }
+    return null;
+}
+
+function verifyPasswordHashPBKDF2(password, saltHex, expectedHashHex) {
+    if (!password || !saltHex || !expectedHashHex) return false;
+    try {
+        const derived = crypto.pbkdf2Sync(String(password), Buffer.from(saltHex, 'hex'), 100000, 32, 'sha256');
+        const expected = Buffer.from(String(expectedHashHex), 'hex');
+        if (derived.length === expected.length && crypto.timingSafeEqual(derived, expected)) {
+            return true;
+        }
+    } catch (e) {}
+    return false;
 }
 
 function clearLastFmStateCookie(req, res, extraCookies = []) {
@@ -798,13 +843,120 @@ app.get('/api/spotify-now-playing', async (req, res) => {
     }
 });
 
+app.get('/api/auth/owner-session', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = readOwnerSession(req);
+    return res.json({
+        authenticated: Boolean(session),
+        user: session ? session.username : null,
+        isOwner: Boolean(session?.isOwner)
+    });
+});
+
+app.post('/api/auth/owner-session', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+        const username = String(req.body?.username || '').trim();
+        const password = String(req.body?.password || '');
+        const uKey = username.toLowerCase();
+        if (!uKey || !password) {
+            return res.status(400).json({ ok: false, error: 'Usuario o contraseña requeridos.' });
+        }
+        if (uKey !== 'vrak' && uKey !== LASTFM_OWNER_USER) {
+            return res.status(403).json({ ok: false, error: 'Solo la cuenta administradora puede iniciar sesión privilegiada.' });
+        }
+
+        const rows = await supabaseAdminFetch(`spotitracker_profile?id=eq.${encodeURIComponent(`auth_user_${uKey}`)}&select=state&limit=1`);
+        const account = Array.isArray(rows) ? rows[0]?.state : null;
+        if (!account || !account.salt || !account.passwordHash) {
+            return res.status(401).json({ ok: false, error: 'Cuenta administradora no encontrada.' });
+        }
+        if (!verifyPasswordHashPBKDF2(password, account.salt, account.passwordHash)) {
+            return res.status(401).json({ ok: false, error: 'Contraseña incorrecta.' });
+        }
+
+        const token = signOwnerSession(account.username || OWNER_USER_ID);
+        if (token) {
+            res.setHeader('Set-Cookie', makeCookie(req, OWNER_COOKIE_NAME, token, LASTFM_SESSION_MAX_AGE, '/api'));
+        }
+        return res.json({ ok: true, user: account.username || OWNER_USER_ID, isOwner: true });
+    } catch (err) {
+        console.error('Error en /api/auth/owner-session:', err.message);
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+app.delete('/api/auth/owner-session', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Set-Cookie', makeCookie(req, OWNER_COOKIE_NAME, '', 0, '/api'));
+    return res.status(204).end();
+});
+
+app.post('/api/import-listens', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = readOwnerSession(req);
+    if (!session || !session.isOwner) {
+        return res.status(401).json({ ok: false, error: 'Sesión de administrador requerida para importar historial.' });
+    }
+
+    try {
+        const rawList = Array.isArray(req.body?.listens) ? req.body.listens : [];
+        if (rawList.length === 0) {
+            return res.status(400).json({ ok: false, error: 'No se recibieron reproducciones válidas.' });
+        }
+        if (rawList.length > 500) {
+            return res.status(400).json({ ok: false, error: 'Máximo 500 reproducciones por lote.' });
+        }
+
+        const seenPlayedAt = new Set();
+        const sanitized = [];
+        for (const item of rawList) {
+            const trackName = String(item?.track_name || '').trim();
+            const artistName = String(item?.artist_name || '').trim();
+            const playedMs = Date.parse(item?.played_at || '');
+            if (!trackName || !artistName || !Number.isFinite(playedMs) || playedMs <= 0) continue;
+
+            let uniqueMs = playedMs;
+            while (seenPlayedAt.has(uniqueMs)) uniqueMs += 1;
+            seenPlayedAt.add(uniqueMs);
+
+            sanitized.push({
+                user_id: OWNER_USER_ID,
+                played_at: new Date(uniqueMs).toISOString(),
+                track_name: trackName,
+                artist_name: artistName,
+                album_name: item?.album_name ? String(item.album_name).trim() : null,
+                duration_ms: Math.max(0, Math.round(Number(item?.duration_ms) || 0)),
+                spotify_track_id: item?.spotify_track_id ? String(item.spotify_track_id).trim() : null,
+                image_url: item?.image_url ? String(item.image_url).trim() : null
+            });
+        }
+
+        if (sanitized.length === 0) {
+            return res.status(400).json({ ok: false, error: 'Ninguna fila tenía track_name, artist_name y played_at válidos.' });
+        }
+
+        const { filteredCount, insertedRows } = await insertListensWithDedup(sanitized, OWNER_USER_ID, 60000);
+        return res.json({
+            ok: true,
+            received: sanitized.length,
+            filtered: filteredCount,
+            inserted: insertedRows.length
+        });
+    } catch (err) {
+        console.error('Error en /api/import-listens:', err.message);
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
 app.locals.scrobbleHelpers = {
     normalizeListenKey,
     computeEffectivePairWindowMs,
     filterNonDuplicateListens,
     cleanupConcurrentDuplicateListens,
     insertListensWithDedup,
-    syncSpotifyRecentlyPlayed
+    syncSpotifyRecentlyPlayed,
+    verifyPasswordHashPBKDF2
 };
 
 module.exports = app;

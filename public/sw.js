@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tunetracker-v124';
+const CACHE_NAME = 'tunetracker-v125';
 const STATIC_ASSETS = [
   '/',
   '/tops',
@@ -7,6 +7,7 @@ const STATIC_ASSETS = [
   '/progreso',
   '/index.html',
   '/styles.css',
+  '/stats-engine.js',
   '/live-scrobble.js',
   '/app.js',
   '/logo.svg',
