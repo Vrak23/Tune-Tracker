@@ -10,7 +10,7 @@ const GDRIVE_CLIENT_ID = process.env.GDRIVE_CLIENT_ID || '';
 const GDRIVE_CLIENT_SECRET = process.env.GDRIVE_CLIENT_SECRET || '';
 const GDRIVE_REFRESH_TOKEN = process.env.GDRIVE_REFRESH_TOKEN || '';
 const GDRIVE_FOLDER_ID = process.env.GDRIVE_FOLDER_ID || '';
-const GDRIVE_FOLDER_NAME = process.env.GDRIVE_FOLDER_NAME || 'TuneTracker Backups';
+const GDRIVE_FOLDER_NAME = process.env.GDRIVE_FOLDER_NAME || 'Tune-Tracker Backups';
 const DRY_RUN = process.argv.includes('--dry-run');
 
 async function fetchAllTableRows(table, orderBy = null) {
