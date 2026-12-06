@@ -2516,7 +2516,7 @@ async function fetchLastFmDelta(force = false) {
                 });
             }
 
-            const baseCutoffUTS = Math.floor(new Date('2026-10-16T00:39:29Z').getTime() / 1000);
+            const baseCutoffUTS = Math.floor(new Date('2026-12-01T11:21:34Z').getTime() / 1000);
             const doFullSync = !hasSyncedFullDeltaThisSession || maxUTS <= 0;
             const cutoffUTS = doFullSync ? baseCutoffUTS : Math.max(baseCutoffUTS, maxUTS - 3600);
             await triggerSpotifySync(force);
