@@ -165,3 +165,19 @@ test('StatsEngine parseImportedHistoryText handles Last.fm Web Extractor JSON, S
     assert.equal(parsedSpot[0].track_name, 'Keep');
     assert.equal(parsedSpot[0].spotify_track_id, 'abc');
 });
+
+test('StatsEngine computeRangeStats accumulates plays when album editions share a normalized key', () => {
+    const db = makeMockDb();
+    db.yearlyTops.overall.albums = [
+        { name: 'We Are Not Your Kind', artist: 'Slipknot', plays: 2942 },
+        { name: '.5: The Gray Chapter', artist: 'Slipknot', plays: 2874 },
+        { name: '.5: The Gray Chapter (Special Edition)', artist: 'Slipknot', plays: 73 }
+    ];
+    const res = StatsEngine.computeRangeStats({ db, source: 'unified', range: 'overall' });
+    assert.equal(res.albums.length, 2);
+    assert.equal(res.albums[0].name, '.5: The Gray Chapter');
+    assert.equal(res.albums[0].plays, 2947);
+    assert.equal(res.albums[1].name, 'We Are Not Your Kind');
+    assert.equal(res.albums[1].plays, 2942);
+});
+

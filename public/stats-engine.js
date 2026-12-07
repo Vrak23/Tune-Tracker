@@ -628,29 +628,71 @@
             }
         }
 
-        // Merge Track / Artist / Album lists
+        // Merge Track / Artist / Album lists (accumulate on normalized key collisions, e.g. Special/Deluxe editions)
         const trackMap = new Map();
+        const trackBestPlays = new Map();
         (staticData?.tracks || []).forEach(t => {
             const k = `${normalizeTextKey(t.name)}:::${normalizeTextKey(t.artist || '')}`;
-            trackMap.set(k, {
-                name: t.name,
-                artist: t.artist,
-                album: t.album || '',
-                plays: t.plays || 0,
-                uri: t.uri || null
-            });
+            const tPlays = t.plays || 0;
+            const existing = trackMap.get(k);
+            if (existing) {
+                existing.plays += tPlays;
+                if (tPlays > (trackBestPlays.get(k) || 0)) {
+                    existing.name = t.name;
+                    existing.artist = t.artist;
+                    if (t.album) existing.album = t.album;
+                    if (t.uri) existing.uri = t.uri;
+                    trackBestPlays.set(k, tPlays);
+                } else if (!existing.uri && t.uri) {
+                    existing.uri = t.uri;
+                }
+            } else {
+                trackMap.set(k, {
+                    name: t.name,
+                    artist: t.artist,
+                    album: t.album || '',
+                    plays: tPlays,
+                    uri: t.uri || null
+                });
+                trackBestPlays.set(k, tPlays);
+            }
         });
 
         const artistMap = new Map();
+        const artistBestPlays = new Map();
         (staticData?.artists || []).forEach(a => {
             const k = normalizeTextKey(a.name);
-            artistMap.set(k, { name: a.name, plays: a.plays || 0 });
+            const aPlays = a.plays || 0;
+            const existing = artistMap.get(k);
+            if (existing) {
+                existing.plays += aPlays;
+                if (aPlays > (artistBestPlays.get(k) || 0)) {
+                    existing.name = a.name;
+                    artistBestPlays.set(k, aPlays);
+                }
+            } else {
+                artistMap.set(k, { name: a.name, plays: aPlays });
+                artistBestPlays.set(k, aPlays);
+            }
         });
 
         const albumMap = new Map();
+        const albumBestPlays = new Map();
         (staticData?.albums || []).forEach(al => {
             const k = `${normalizeTextKey(al.name)}:::${normalizeTextKey(al.artist || '')}`;
-            albumMap.set(k, { name: al.name, artist: al.artist || '', plays: al.plays || 0 });
+            const alPlays = al.plays || 0;
+            const existing = albumMap.get(k);
+            if (existing) {
+                existing.plays += alPlays;
+                if (alPlays > (albumBestPlays.get(k) || 0)) {
+                    existing.name = al.name;
+                    existing.artist = al.artist || '';
+                    albumBestPlays.set(k, alPlays);
+                }
+            } else {
+                albumMap.set(k, { name: al.name, artist: al.artist || '', plays: alPlays });
+                albumBestPlays.set(k, alPlays);
+            }
         });
 
         if (r !== 'era-tidal' && r !== 'era-spotify') {
