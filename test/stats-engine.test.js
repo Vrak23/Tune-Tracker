@@ -181,3 +181,41 @@ test('StatsEngine computeRangeStats accumulates plays when album editions share 
     assert.equal(res.albums[1].plays, 2942);
 });
 
+test('StatsEngine resolveMergedLookupItem merges album editions for modal consistency', () => {
+    const db = {
+        albumsLookup: {
+            '.5: the gray chapter:::slipknot': {
+                name: '.5: The Gray Chapter',
+                artist: 'Slipknot',
+                plays: 2874,
+                ms: 628138072,
+                first: '2021-08-11T23:18:23Z',
+                last: '2026-10-10T02:57:36Z',
+                years: { '2026': 31 },
+                months: { '2026-10': 9 },
+                tracks: [{ name: 'Custer', plays: 205 }]
+            },
+            '.5: the gray chapter (special edition):::slipknot': {
+                name: '.5: The Gray Chapter (Special Edition)',
+                artist: 'Slipknot',
+                plays: 73,
+                ms: 15282028,
+                first: '2026-01-01T00:00:00Z',
+                last: '2026-11-17T17:59:19.000Z',
+                years: { '2026': 73 },
+                months: { '2026-10': 70, '2026-11': 3 },
+                tracks: [{ name: 'Custer', plays: 3 }]
+            }
+        }
+    };
+    const merged = StatsEngine.resolveMergedLookupItem(db, 'album', '.5: The Gray Chapter', 'Slipknot');
+    assert.equal(merged.name, '.5: The Gray Chapter');
+    assert.equal(merged.plays, 2947);
+    assert.equal(merged.years['2026'], 104);
+    assert.equal(merged.months['2026-10'], 79);
+    assert.equal(merged.months['2026-11'], 3);
+    assert.equal(merged.last, '2026-11-17T17:59:19.000Z');
+    assert.equal(merged.tracks[0].plays, 208);
+});
+
+

@@ -5046,6 +5046,15 @@ async function showItemStats(type, name, artist, isBack = false) {
 
     if (type === 'track') {
         if (modalTitle) modalTitle.innerHTML = '<i class="fa-solid fa-music text-primary me-2"></i>Estadísticas de Canción';
+    } else if (type === 'album') {
+        if (modalTitle) modalTitle.innerHTML = '<i class="fa-solid fa-compact-disc text-info me-2"></i>Estadísticas de Álbum';
+    } else if (type === 'artist') {
+        if (modalTitle) modalTitle.innerHTML = '<i class="fa-solid fa-user-group text-warning me-2"></i>Estadísticas de Artista';
+    }
+
+    if (window.TuneTrackerStats?.resolveMergedLookupItem) {
+        data = window.TuneTrackerStats.resolveMergedLookupItem(activeDb, type, name, artist);
+    } else if (type === 'track') {
         const key = `${normName}:::${normArt}`;
         data = activeDb?.tracksLookup?.[key];
         if (!data && activeDb?.tracksLookup) {
@@ -5053,7 +5062,6 @@ async function showItemStats(type, name, artist, isBack = false) {
             if (foundKey) data = activeDb.tracksLookup[foundKey];
         }
     } else if (type === 'album') {
-        if (modalTitle) modalTitle.innerHTML = '<i class="fa-solid fa-compact-disc text-info me-2"></i>Estadísticas de Álbum';
         const key = `${normName}:::${normArt}`;
         data = activeDb?.albumsLookup?.[key];
         if (!data && activeDb?.albumsLookup) {
@@ -5061,7 +5069,6 @@ async function showItemStats(type, name, artist, isBack = false) {
             if (foundKey) data = activeDb.albumsLookup[foundKey];
         }
     } else if (type === 'artist') {
-        if (modalTitle) modalTitle.innerHTML = '<i class="fa-solid fa-user-group text-warning me-2"></i>Estadísticas de Artista';
         data = activeDb?.artistsLookup?.[normName] || activeDb?.artistsLookup?.[normArt];
         if (!data && activeDb?.artistsLookup) {
             const foundKey = Object.keys(activeDb.artistsLookup).find(k => k.includes(normName) || k.includes(normArt));
@@ -5112,10 +5119,16 @@ async function showItemStats(type, name, artist, isBack = false) {
     if (currentSource === 'unified' && lastFmRecentDelta.length > 0) {
         const normN = normalizeKey(name);
         const normA = normalizeKey(artist || '');
-        lastFmRecentDelta.forEach(t => {
-            const tName = normalizeKey(t.name);
-            const tArtist = normalizeKey(t.artist ? (t.artist['#text'] || t.artist.name || '') : '');
-            const tAlbum = normalizeKey(t.album ? (t.album['#text'] || t.album.name || '') : '');
+        const scopedLive = window.TuneTrackerStats
+            ? window.TuneTrackerStats.filterLiveTracksAfterCutoff(
+                window.TuneTrackerStats.dedupeListenEvents(lastFmRecentDelta, 60),
+                window.TuneTrackerStats.getDbCutoffIso(activeDb)
+            )
+            : lastFmRecentDelta;
+        scopedLive.forEach(t => {
+            const tName = normalizeKey(t.name || t.track_name || '');
+            const tArtist = normalizeKey(t.artist ? (t.artist['#text'] || t.artist.name || t.artist) : (t.artist_name || ''));
+            const tAlbum = normalizeKey(t.album ? (t.album['#text'] || t.album.name || t.album) : (t.album_name || ''));
             let match = false;
             if (type === 'track') {
                 if (tName === normN && (!normA || !tArtist || tArtist.includes(normA) || normA.includes(tArtist))) match = true;
@@ -5124,9 +5137,12 @@ async function showItemStats(type, name, artist, isBack = false) {
             } else if (type === 'album') {
                 if (tAlbum === normN && (!normA || !tArtist || tArtist.includes(normA) || normA.includes(tArtist))) match = true;
             }
-            if (match && t.date?.uts) {
+            const tsMs = window.TuneTrackerStats
+                ? window.TuneTrackerStats.extractTimestampMs(t)
+                : (t.date?.uts ? parseInt(t.date.uts, 10) * 1000 : 0);
+            if (match && tsMs > 0) {
                 deltaItemPlays++;
-                const dObj = new Date(parseInt(t.date.uts, 10) * 1000);
+                const dObj = new Date(tsMs);
                 const mKey = `${dObj.getFullYear()}-${String(dObj.getMonth() + 1).padStart(2, '0')}`;
                 deltaMonths[mKey] = (deltaMonths[mKey] || 0) + 1;
                 deltaYears[String(dObj.getFullYear())] = (deltaYears[String(dObj.getFullYear())] || 0) + 1;

@@ -1179,6 +1179,121 @@
         return records;
     }
 
+    function resolveMergedLookupItem(db, type, name, artist) {
+        if (!db || !name) return null;
+        const lookup = type === 'track'
+            ? db.tracksLookup
+            : (type === 'album' ? db.albumsLookup : (type === 'artist' ? db.artistsLookup : null));
+        if (!lookup || typeof lookup !== 'object') return null;
+
+        const normN = normalizeTextKey(name);
+        const normA = normalizeTextKey(artist || '');
+        const rawN = String(name || '').trim().toLowerCase();
+        const rawA = String(artist || '').trim().toLowerCase();
+
+        const seenRefs = new Set();
+        const matches = [];
+
+        for (const entry of Object.values(lookup)) {
+            if (!entry || typeof entry !== 'object' || seenRefs.has(entry)) continue;
+            seenRefs.add(entry);
+            const eN = normalizeTextKey(entry.name || '');
+            if (type === 'artist') {
+                if (eN && (eN === normN || (normA && eN === normA))) {
+                    matches.push(entry);
+                }
+            } else {
+                const eA = normalizeTextKey(entry.artist || '');
+                if (eN && eN === normN && (!normA || !eA || eA === normA)) {
+                    matches.push(entry);
+                }
+            }
+        }
+
+        if (matches.length === 0) {
+            if (type === 'artist') {
+                const direct = lookup[rawN] || lookup[rawA];
+                if (direct) matches.push(direct);
+                else {
+                    const foundKey = Object.keys(lookup).find(k => (rawN && k.includes(rawN)) || (rawA && k.includes(rawA)));
+                    if (foundKey && lookup[foundKey]) matches.push(lookup[foundKey]);
+                }
+            } else {
+                const directKey = `${rawN}:::${rawA}`;
+                if (lookup[directKey]) matches.push(lookup[directKey]);
+                else {
+                    const foundKey = Object.keys(lookup).find(k => k.startsWith(rawN + ':::') || k.includes(rawN));
+                    if (foundKey && lookup[foundKey]) matches.push(lookup[foundKey]);
+                }
+            }
+        }
+
+        if (matches.length === 0) return null;
+        if (matches.length === 1) return matches[0];
+
+        matches.sort((a, b) => (b.plays || 0) - (a.plays || 0));
+        const primary = matches[0];
+        const merged = {
+            ...primary,
+            plays: 0,
+            ms: 0,
+            skips: 0,
+            first: null,
+            last: null,
+            years: {},
+            months: {}
+        };
+        if (primary.platforms) merged.platforms = {};
+
+        const trackMap = type === 'album' ? new Map() : null;
+
+        for (const m of matches) {
+            merged.plays += Number(m.plays || 0);
+            merged.ms += Number(m.ms || 0);
+            merged.skips += Number(m.skips || 0);
+            if (!merged.uri && m.uri) merged.uri = m.uri;
+            if (m.first && (!merged.first || m.first < merged.first)) merged.first = m.first;
+            if (m.last && (!merged.last || m.last > merged.last)) merged.last = m.last;
+
+            if (m.years) {
+                for (const [y, cnt] of Object.entries(m.years)) {
+                    merged.years[y] = (merged.years[y] || 0) + Number(cnt || 0);
+                }
+            }
+            if (m.months) {
+                for (const [mk, cnt] of Object.entries(m.months)) {
+                    merged.months[mk] = (merged.months[mk] || 0) + Number(cnt || 0);
+                }
+            }
+            if (m.platforms) {
+                if (!merged.platforms) merged.platforms = {};
+                for (const [p, cnt] of Object.entries(m.platforms)) {
+                    merged.platforms[p] = (merged.platforms[p] || 0) + Number(cnt || 0);
+                }
+            }
+            if (trackMap && Array.isArray(m.tracks)) {
+                for (const t of m.tracks) {
+                    const tk = normalizeTextKey(t.name || '');
+                    if (!tk) continue;
+                    const prev = trackMap.get(tk);
+                    if (prev) {
+                        prev.plays += Number(t.plays || 0);
+                        if (!prev.uri && t.uri) prev.uri = t.uri;
+                        if (typeof t.gap === 'number') prev.gap = Math.max(prev.gap || 0, t.gap);
+                    } else {
+                        trackMap.set(tk, { ...t, plays: Number(t.plays || 0) });
+                    }
+                }
+            }
+        }
+
+        if (trackMap) {
+            merged.tracks = Array.from(trackMap.values()).sort((a, b) => (b.plays || 0) - (a.plays || 0));
+        }
+
+        return merged;
+    }
+
     return {
         MESES_LARGO,
         MESES_CORTO,
@@ -1204,6 +1319,7 @@
         aggregateLiveTracks,
         computeRangeStats,
         buildChartSeries,
+        resolveMergedLookupItem,
         parseCsvRowsText,
         parseTimestampValueMs,
         parseImportedHistoryText
