@@ -5479,9 +5479,18 @@ async function showItemStats(type, name, artist, isBack = false) {
         <!-- Metrics Grid -->
         <div class="row g-2 mb-3">
             <div class="col-6 col-sm-3">
-                <div class="p-2 rounded text-center" style="background-color: rgba(168, 85, 247, 0.1); border: 1px solid rgba(168, 85, 247, 0.25);">
+                <div class="p-2 rounded text-center"
+                     role="button"
+                     tabindex="0"
+                     data-exact="0"
+                     data-short="${formatNumber(totalPlays)}"
+                     data-full="${totalPlays.toLocaleString('es-ES')}"
+                     title="${totalPlays.toLocaleString('es-ES')} streams exactos (clic para alternar)"
+                     onclick="const isExact = this.dataset.exact === '1'; this.dataset.exact = isExact ? '0' : '1'; const valEl = this.querySelector('.js-modal-plays-val'); if (valEl) valEl.textContent = isExact ? this.dataset.short : this.dataset.full;"
+                     onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }"
+                     style="background-color: rgba(168, 85, 247, 0.1); border: 1px solid rgba(168, 85, 247, 0.25); cursor: pointer; user-select: none; transition: background-color 0.15s ease;">
                     <small class="text-secondary d-block" style="font-size: 0.66rem;">Reproducciones</small>
-                    <strong class="text-white fs-6">${formatNumber(totalPlays)}</strong>
+                    <strong class="text-white fs-6 js-modal-plays-val">${formatNumber(totalPlays)}</strong>
                 </div>
             </div>
             <div class="col-6 col-sm-3">
