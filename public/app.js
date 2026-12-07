@@ -5117,28 +5117,33 @@ async function showItemStats(type, name, artist, isBack = false) {
         }
     }
     if (currentSource === 'unified' && lastFmRecentDelta.length > 0) {
-        const normN = normalizeKey(name);
-        const normA = normalizeKey(artist || '');
-        const scopedLive = window.TuneTrackerStats
-            ? window.TuneTrackerStats.filterLiveTracksAfterCutoff(
-                window.TuneTrackerStats.dedupeListenEvents(lastFmRecentDelta, 60),
-                window.TuneTrackerStats.getDbCutoffIso(activeDb)
+        const statsEng = window.TuneTrackerStats;
+        const normFn = statsEng ? statsEng.normalizeTextKey : normalizeKey;
+        const normN = normFn(name);
+        const normA = normFn(artist || '');
+        const scopedLive = statsEng
+            ? statsEng.filterLiveTracksAfterCutoff(
+                statsEng.dedupeListenEvents(lastFmRecentDelta, 60),
+                statsEng.getDbCutoffIso(activeDb)
             )
             : lastFmRecentDelta;
         scopedLive.forEach(t => {
-            const tName = normalizeKey(t.name || t.track_name || '');
-            const tArtist = normalizeKey(t.artist ? (t.artist['#text'] || t.artist.name || t.artist) : (t.artist_name || ''));
-            const tAlbum = normalizeKey(t.album ? (t.album['#text'] || t.album.name || t.album) : (t.album_name || ''));
+            const rawTName = statsEng ? statsEng.extractTrackName(t) : (t.name || t.track_name || '');
+            const rawTArtist = statsEng ? statsEng.extractArtistName(t) : (t.artist ? (t.artist['#text'] || t.artist.name || t.artist) : (t.artist_name || ''));
+            const rawTAlbum = statsEng ? statsEng.extractAlbumName(t) : (t.album ? (t.album['#text'] || t.album.name || t.album) : (t.album_name || ''));
+            const tName = normFn(rawTName);
+            const tArtist = normFn(rawTArtist);
+            const tAlbum = normFn(rawTAlbum);
             let match = false;
             if (type === 'track') {
-                if (tName === normN && (!normA || !tArtist || tArtist.includes(normA) || normA.includes(tArtist))) match = true;
+                if (tName === normN && (!normA || !tArtist || tArtist === normA || tArtist.includes(normA) || normA.includes(tArtist))) match = true;
             } else if (type === 'artist') {
                 if (tArtist && (tArtist === normN || tArtist.includes(normN) || normN.includes(tArtist))) match = true;
             } else if (type === 'album') {
-                if (tAlbum === normN && (!normA || !tArtist || tArtist.includes(normA) || normA.includes(tArtist))) match = true;
+                if (tAlbum === normN && (!normA || !tArtist || tArtist === normA || tArtist.includes(normA) || normA.includes(tArtist))) match = true;
             }
-            const tsMs = window.TuneTrackerStats
-                ? window.TuneTrackerStats.extractTimestampMs(t)
+            const tsMs = statsEng
+                ? statsEng.extractTimestampMs(t)
                 : (t.date?.uts ? parseInt(t.date.uts, 10) * 1000 : 0);
             if (match && tsMs > 0) {
                 deltaItemPlays++;
