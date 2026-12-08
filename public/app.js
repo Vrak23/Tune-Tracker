@@ -5225,7 +5225,7 @@ async function showItemStats(type, name, artist, isBack = false) {
             <div class="p-3 rounded border border-secondary border-opacity-20 text-center" style="background-color: rgba(255, 255, 255, 0.02);">
                 <i class="fa-solid fa-clock-rotate-left text-secondary mb-2" style="font-size: 1.8rem;"></i>
                 <p class="mb-1 text-white fw-semibold">Sin registro en el historial exportado</p>
-                <small class="text-secondary d-block">Esta pista fue registrada recientemente o con ortografía distinta en Last.fm. Las estadísticas detalladas de 2019 a 2026 corresponden a tu archivo oficial de Spotify.</small>
+                <small class="text-secondary d-block">Esta pista fue registrada recientemente o con ortografía distinta en Last.fm. Las estadísticas detalladas corresponden a tu archivo oficial de Spotify.</small>
             </div>
         `;
         const modalEl = document.getElementById('itemStatsModal');
@@ -5287,21 +5287,22 @@ async function showItemStats(type, name, artist, isBack = false) {
     const firstDate = formatSimpleDate(effectiveFirstDate || lastDeltaIso);
     const lastDate = lastDeltaIso ? `${formatSimpleDate(lastDeltaIso)} (En vivo)` : formatSimpleDate(data.last);
 
-    const yearsList = [];
-    for (let y = 2019; y <= Math.max(2026, new Date().getFullYear()); y++) yearsList.push(String(y));
-    const maxYearPlays = Math.max(1, ...Object.values(yearsObj));
+    const yearsList = Object.keys(yearsObj)
+        .filter(y => (yearsObj[y] || 0) > 0)
+        .sort((a, b) => Number(a) - Number(b));
+    const maxYearPlays = Math.max(1, ...yearsList.map(y => yearsObj[y] || 0));
 
     const annualBarsHtml = yearsList.map(y => {
         const yPlays = yearsObj[y] || 0;
         const pct = Math.round((yPlays / maxYearPlays) * 100);
-        const barColor = yPlays > 0 ? 'linear-gradient(90deg, #a855f7 0%, #c084fc 100%)' : 'rgba(255, 255, 255, 0.05)';
+        const barColor = 'linear-gradient(90deg, #a855f7 0%, #c084fc 100%)';
         return `
             <div class="d-flex align-items-center gap-2 mb-1.5" style="font-size: 0.74rem;">
                 <span class="text-secondary fw-semibold" style="width: 34px;">${y}</span>
                 <div class="progress flex-grow-1" style="height: 7px; background-color: rgba(255, 255, 255, 0.06); border-radius: 4px;">
                     <div class="progress-bar" style="width: ${pct}%; background: ${barColor}; border-radius: 4px;"></div>
                 </div>
-                <span class="text-end fw-semibold ${yPlays > 0 ? 'text-white' : 'text-muted'}" style="width: 48px; font-size: 0.72rem;">${yPlays}</span>
+                <span class="text-end fw-semibold text-white" style="width: 48px; font-size: 0.72rem;">${yPlays}</span>
             </div>
         `;
     }).join('');
@@ -5452,7 +5453,6 @@ async function showItemStats(type, name, artist, isBack = false) {
             <div class="overflow-hidden flex-grow-1" style="min-width: 0;">
                 <div class="d-flex align-items-center gap-1.5 mb-0.5">
                     <h6 class="fw-bold mb-0 text-white text-truncate" style="font-size: 0.95rem;" title="${name}">${name}</h6>
-                    ${currentSource === 'unified' ? `<span class="badge border border-success border-opacity-30 text-success flex-shrink-0" style="background-color: rgba(34, 197, 94, 0.12); font-size: 0.62rem; padding: 2px 6px;"><i class="fa-solid fa-sparkles me-1"></i>Unificado</span>` : ''}
                     ${(isTidalEstimatedItem && isAppOwner()) ? `<span class="badge border border-info border-opacity-40 text-info flex-shrink-0" style="background-color: rgba(6, 182, 212, 0.15); font-size: 0.62rem; padding: 2px 6px;" title="Incluye +${formatNumber(tidalContributionPlays)} reproducciones recuperadas de la Era Tidal (Ago 2025 - Jul 2026)"><i class="fa-solid fa-water me-1"></i>≈ Tidal (+${formatNumber(tidalContributionPlays)})</span>` : ''}
                 </div>
                 <small class="text-secondary text-truncate d-block" style="font-size: 0.76rem;">${artist || (type === 'artist' ? 'Artista' : '')}</small>
@@ -5470,7 +5470,7 @@ async function showItemStats(type, name, artist, isBack = false) {
             <div class="d-flex align-items-center gap-2 p-2 px-2.5 mb-2.5 rounded border border-info border-opacity-25" style="background-color: rgba(6, 182, 212, 0.08); font-size: 0.74rem;">
                 <i class="fa-solid fa-sparkles text-info fs-6 flex-shrink-0"></i>
                 <div class="overflow-hidden">
-                    <strong class="text-white">+${formatNumber(data.gap)} reproducciones unificadas</strong>
+                    <strong class="text-white">+${formatNumber(data.gap)} reproducciones adicionales</strong>
                     <span class="text-secondary d-block" style="font-size: 0.68rem;">Escuchadas en YouTube / otras plataformas (vía Last.fm) y sumadas al historial.</span>
                 </div>
             </div>
@@ -5520,14 +5520,16 @@ async function showItemStats(type, name, artist, isBack = false) {
             </div>
         ` : ''}
 
+        ${yearsList.length > 0 ? `
         <!-- Annual Evolution Bars -->
         <div class="p-2.5 rounded border border-secondary border-opacity-15" style="background-color: rgba(255, 255, 255, 0.02);">
             <div class="d-flex align-items-center justify-content-between mb-2">
-                <span class="fw-bold text-white" style="font-size: 0.76rem;"><i class="fa-solid fa-chart-column text-primary me-1.5"></i> Evolución por Años (2019-2026)</span>
+                <span class="fw-bold text-white" style="font-size: 0.76rem;"><i class="fa-solid fa-chart-column text-primary me-1.5"></i> Evolución por Años</span>
                 <small class="text-secondary" style="font-size: 0.68rem;">streams / año</small>
             </div>
             ${annualBarsHtml}
         </div>
+        ` : ''}
 
         ${peakMonthsHtml}
         ${platformsHtml}
