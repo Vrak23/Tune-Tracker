@@ -46,6 +46,10 @@
     --radius-pill: 980px;
 }
 
+html {
+    scroll-padding-top: 64px;
+}
+
 html, body {
     background-color: #000000;
     background-image: radial-gradient(120% 75% at 50% 0%, rgba(120, 119, 198, 0.12) 0%, rgba(41, 151, 255, 0.04) 40%, rgba(0, 0, 0, 0) 100%);
@@ -55,14 +59,17 @@ html, body {
     letter-spacing: -0.012em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    overflow-x: hidden;
+    overflow-x: clip;
     width: 100%;
 }
 
-/* Responsive max-width container (Fluid on Desktop, strictly contained on mobile) */
+body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+}
+
 /* Responsive max-width container (Fluid on Desktop, strictly contained on mobile) */
 .app-container {
     max-width: 620px;
@@ -70,7 +77,7 @@ html, body {
     width: 100%;
     padding: 0 10px;
     box-sizing: border-box;
-    overflow-x: hidden;
+    overflow-x: clip;
     transition: max-width 0.25s var(--ease-spring);
 }
 
@@ -347,15 +354,6 @@ html, body {
     align-items: start;
     width: 100%;
 }
-@media (max-width: 991px) {
-    .lastfm-library-grid {
-        grid-template-columns: 1fr;
-        gap: 20px;
-    }
-    .lastfm-library-sidebar {
-        order: -1;
-    }
-}
 .lastfm-library-main {
     min-width: 0;
     width: 100%;
@@ -366,6 +364,17 @@ html, body {
     position: sticky;
     top: 72px;
     z-index: 15;
+}
+@media (max-width: 991px) {
+    .lastfm-library-grid {
+        grid-template-columns: 1fr;
+        gap: 20px;
+    }
+    .lastfm-library-sidebar {
+        order: -1;
+        position: static;
+        top: auto;
+    }
 }
 .lastfm-sidebar-card {
     background: rgba(22, 22, 26, 0.75);
@@ -3153,6 +3162,13 @@ body.with-bottom-nav {
         radial-gradient(65% 45% at 8% 2%, rgba(148, 163, 184, .08), transparent 70%),
         radial-gradient(55% 40% at 94% 24%, rgba(99, 102, 241, .07), transparent 72%);
 }
+body > nav.navbar.sticky-top {
+    position: sticky;
+    position: -webkit-sticky;
+    top: 0;
+    z-index: 1030;
+}
+
 body > nav,
 .bottom-nav-bar {
     background: rgba(11, 13, 18, .72) !important;
