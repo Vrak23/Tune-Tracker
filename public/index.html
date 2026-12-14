@@ -499,20 +499,20 @@
                     <div class="lastfm-library-sidebar">
                         <div class="lastfm-sidebar-card">
                             <!-- Header Intervalo de fechas -->
-                            <div class="d-flex align-items-center justify-content-between mb-3 pb-1">
+                            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3 pb-1">
                                 <span class="text-secondary text-uppercase fw-bold" style="font-size: 0.70rem; letter-spacing: 0.05em;">
                                     <i class="fa-regular fa-calendar text-danger me-1"></i>Intervalo de fechas
                                 </span>
 
                                 <!-- Date Range Selector Dropdown -->
                                 <div class="lastfm-date-selector-wrapper">
-                                    <button type="button" class="lastfm-date-picker-btn" id="lastfm-date-picker-btn" onclick="toggleLastFmDateMenu()">
+                                    <button type="button" class="lastfm-date-picker-btn" id="lastfm-date-picker-btn" aria-expanded="false" aria-controls="lastfm-date-dropdown-menu" onclick="toggleLastFmDateMenu()">
                                         <span id="lastfm-date-btn-label">Todo el tiempo</span>
                                         <i class="fa-solid fa-chevron-down small text-secondary"></i>
                                     </button>
 
                                     <!-- Date Dropdown Popover Menu -->
-                                    <div id="lastfm-date-dropdown-menu" class="lastfm-date-popover d-none">
+                                    <div id="lastfm-date-dropdown-menu" class="lastfm-date-popover d-none" popover="manual" aria-label="Intervalo de fechas">
                                         <!-- Predeterminados -->
                                         <div class="lastfm-popover-section">
                                             <div class="lastfm-popover-title">
@@ -1515,10 +1515,12 @@
     <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
     <!-- Google Identity Services (Opcional para respaldo directo en Google Drive) -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-        <!-- App Logic -->
+    <div id="lastfm-date-backdrop" class="lastfm-date-backdrop d-none" aria-hidden="true" onclick="closeLastFmDateMenu()"></div>
+
+    <!-- App Logic -->
     <script src="/stats-engine.js?v=1"></script>
     <script src="/live-scrobble.js?v=2"></script>
-    <script src="/app.js?v=101"></script>
+    <script src="/app.js?v=102"></script>
 
     <!-- Barra de Navegación Inferior Móvil (Bottom Navigation Bar) -->
     <nav id="bottom-nav-bar" class="bottom-nav-bar d-none">

@@ -2841,18 +2841,112 @@ function navigateToCatalog(type = 'tracks', targetRange = 'current-month') {
 }
 window.navigateToCatalog = navigateToCatalog;
 
+let lastFmDateViewportRaf = 0;
+
+function supportsNativePopover(el) {
+    return Boolean(el && typeof el.showPopover === 'function' && typeof el.hidePopover === 'function');
+}
+
+function positionLastFmDateMenu() {
+    const menu = document.getElementById('lastfm-date-dropdown-menu');
+    const btn = document.getElementById('lastfm-date-picker-btn');
+    if (!menu || menu.classList.contains('d-none')) return;
+
+    const viewportW = window.innerWidth || document.documentElement.clientWidth || 375;
+    const viewportH = window.innerHeight || document.documentElement.clientHeight || 667;
+    const navbar = document.querySelector('body > nav.navbar');
+    const navBottom = navbar ? Math.max(0, navbar.getBoundingClientRect().bottom) : 56;
+    const bottomNav = document.getElementById('bottom-nav-bar');
+    const bottomNavVisible = bottomNav && !bottomNav.classList.contains('d-none') && window.getComputedStyle(bottomNav).display !== 'none';
+    const bottomNavHeight = bottomNavVisible ? bottomNav.getBoundingClientRect().height : 0;
+    const backdrop = document.getElementById('lastfm-date-backdrop');
+    if (backdrop) {
+        backdrop.classList.toggle('d-none', viewportW >= 768 || !supportsNativePopover(menu));
+    }
+
+    if (viewportW < 768) {
+        const top = Math.max(12, Math.round(navBottom + 8));
+        const maxHeight = Math.max(220, Math.round(viewportH - top - bottomNavHeight - 16));
+        menu.style.left = '12px';
+        menu.style.right = '12px';
+        menu.style.width = 'auto';
+        menu.style.top = `${top}px`;
+        menu.style.bottom = 'auto';
+        menu.style.maxHeight = `${maxHeight}px`;
+        return;
+    }
+
+    if (!btn) return;
+    const btnRect = btn.getBoundingClientRect();
+    const width = Math.min(320, viewportW - 24);
+    let right = Math.max(12, Math.round(viewportW - btnRect.right));
+    if (viewportW - right - width < 12) {
+        right = Math.max(12, viewportW - width - 12);
+    }
+
+    menu.style.left = 'auto';
+    menu.style.right = `${right}px`;
+    menu.style.width = `${width}px`;
+
+    const spaceBelow = Math.round(viewportH - btnRect.bottom - 18);
+    const spaceAbove = Math.round(btnRect.top - navBottom - 16);
+    const naturalHeight = menu.scrollHeight || 560;
+
+    if (spaceBelow >= Math.min(naturalHeight, 360) || spaceBelow >= spaceAbove) {
+        const top = Math.max(Math.round(navBottom + 8), Math.round(btnRect.bottom + 8));
+        const maxHeight = Math.max(220, Math.round(viewportH - top - 16));
+        menu.style.top = `${top}px`;
+        menu.style.bottom = 'auto';
+        menu.style.maxHeight = `${maxHeight}px`;
+    } else {
+        const bottom = Math.max(16, Math.round(viewportH - btnRect.top + 8));
+        const maxHeight = Math.max(220, spaceAbove);
+        menu.style.top = 'auto';
+        menu.style.bottom = `${bottom}px`;
+        menu.style.maxHeight = `${maxHeight}px`;
+    }
+}
+
+function scheduleLastFmDateMenuReposition() {
+    const menu = document.getElementById('lastfm-date-dropdown-menu');
+    if (!menu || menu.classList.contains('d-none')) return;
+    if (lastFmDateViewportRaf) cancelAnimationFrame(lastFmDateViewportRaf);
+    lastFmDateViewportRaf = requestAnimationFrame(() => {
+        lastFmDateViewportRaf = 0;
+        const btn = document.getElementById('lastfm-date-picker-btn');
+        if (btn && (window.innerWidth || 0) >= 768) {
+            const rect = btn.getBoundingClientRect();
+            if (rect.bottom < 0 || rect.top > window.innerHeight) {
+                closeLastFmDateMenu();
+                return;
+            }
+        }
+        positionLastFmDateMenu();
+    });
+}
+
 function toggleLastFmDateMenu() {
     const menu = document.getElementById('lastfm-date-dropdown-menu');
     const btn = document.getElementById('lastfm-date-picker-btn');
+    const backdrop = document.getElementById('lastfm-date-backdrop');
     if (!menu) return;
     const isHidden = menu.classList.contains('d-none');
     if (isHidden) {
         menu.classList.remove('d-none');
         btn?.classList.add('is-open');
+        btn?.setAttribute('aria-expanded', 'true');
         renderLastFmYearMonthChips();
+        if (supportsNativePopover(menu)) {
+            if (backdrop && (window.innerWidth || 0) < 768) {
+                backdrop.classList.remove('d-none');
+            }
+            try {
+                if (!menu.matches(':popover-open')) menu.showPopover();
+            } catch (e) {}
+        }
+        positionLastFmDateMenu();
     } else {
-        menu.classList.add('d-none');
-        btn?.classList.remove('is-open');
+        closeLastFmDateMenu();
     }
 }
 window.toggleLastFmDateMenu = toggleLastFmDateMenu;
@@ -2860,17 +2954,71 @@ window.toggleLastFmDateMenu = toggleLastFmDateMenu;
 function closeLastFmDateMenu() {
     const menu = document.getElementById('lastfm-date-dropdown-menu');
     const btn = document.getElementById('lastfm-date-picker-btn');
-    if (menu) menu.classList.add('d-none');
-    if (btn) btn.classList.remove('is-open');
+    const backdrop = document.getElementById('lastfm-date-backdrop');
+    if (menu) {
+        if (supportsNativePopover(menu)) {
+            try {
+                if (menu.matches(':popover-open')) menu.hidePopover();
+            } catch (e) {}
+        }
+        menu.classList.add('d-none');
+    }
+    if (backdrop) backdrop.classList.add('d-none');
+    if (btn) {
+        btn.classList.remove('is-open');
+        btn.setAttribute('aria-expanded', 'false');
+    }
 }
 window.closeLastFmDateMenu = closeLastFmDateMenu;
 
 document.addEventListener('click', (e) => {
     const wrapper = document.querySelector('.lastfm-date-selector-wrapper');
-    if (wrapper && !wrapper.contains(e.target)) {
-        closeLastFmDateMenu();
+    const menu = document.getElementById('lastfm-date-dropdown-menu');
+    if (!wrapper && !menu) return;
+    if (wrapper?.contains(e.target) || menu?.contains(e.target)) return;
+    closeLastFmDateMenu();
+});
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        const menu = document.getElementById('lastfm-date-dropdown-menu');
+        if (menu && !menu.classList.contains('d-none')) {
+            closeLastFmDateMenu();
+        }
     }
 });
+
+window.addEventListener('resize', scheduleLastFmDateMenuReposition, { passive: true });
+window.addEventListener('scroll', scheduleLastFmDateMenuReposition, { passive: true });
+
+(function setupLastFmDateScrollContainment() {
+    const menu = document.getElementById('lastfm-date-dropdown-menu');
+    const backdrop = document.getElementById('lastfm-date-backdrop');
+    if (menu) {
+        menu.addEventListener('wheel', (e) => {
+            const maxScroll = menu.scrollHeight - menu.clientHeight;
+            if (maxScroll <= 1) {
+                e.preventDefault();
+                return;
+            }
+            const atTop = menu.scrollTop <= 0 && e.deltaY < 0;
+            const atBottom = menu.scrollTop >= maxScroll - 1 && e.deltaY > 0;
+            if (atTop || atBottom) {
+                e.preventDefault();
+            }
+        }, { passive: false });
+
+        menu.addEventListener('touchmove', (e) => {
+            if (menu.scrollHeight <= menu.clientHeight + 1) {
+                e.preventDefault();
+            }
+        }, { passive: false });
+    }
+    if (backdrop) {
+        backdrop.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+        backdrop.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+    }
+})();
 
 function selectLastFmDatePreset(periodKey) {
     const now = new Date();
@@ -10288,6 +10436,7 @@ function updateViewUrl(viewName, replace = false) {
 
 function switchAppView(viewName, options = {}) {
     if (!viewName) viewName = 'home';
+    closeLastFmDateMenu();
 
     // Control de acceso para Playlists Semestrales (Curador) - Exclusivo Admin
     if (viewName === 'curator') {
