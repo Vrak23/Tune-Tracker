@@ -632,33 +632,8 @@
                             </div>
                         </div>
                         <div class="d-flex align-items-center gap-2 flex-wrap">
-                            <button type="button" id="curator-btn-save-cloud" class="btn btn-sm btn-brand rounded-pill px-3 py-1 fw-semibold text-white" style="font-size: 0.75rem;" title="Guardar este tracklist en Supabase">
-                                <i class="fa-solid fa-cloud-arrow-up me-1"></i> Guardar en nube
-                            </button>
-                            <button type="button" id="curator-btn-copy" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 fw-semibold text-white" style="font-size: 0.75rem;" title="Copiar tracklist en texto">
-                                <i class="fa-regular fa-copy me-1"></i> Copiar tracklist
-                            </button>
-
-                            <div class="dropdown">
-                                <button class="btn btn-sm btn-outline-secondary rounded-pill px-2.5 py-1 text-white dropdown-toggle" style="font-size: 0.75rem;" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Exportar playlist a plataformas">
-                                    <i class="fa-solid fa-arrow-up-from-bracket me-1"></i> Exportar
-                                </button>
-                                <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark shadow border border-secondary border-opacity-25" style="font-size: 0.78rem; background: #161622; min-width: 195px;">
-                                    <li>
-                                        <a class="dropdown-item py-1.5" href="javascript:void(0)" id="curator-btn-spotify">
-                                            <i class="fa-brands fa-spotify text-success me-2"></i> Crear en Spotify
-                                        </a>
-                                    </li>
-                                    <li>
-                                        <a class="dropdown-item py-1.5" href="javascript:void(0)" id="curator-btn-ytmusic">
-                                            <i class="fa-brands fa-youtube text-danger me-2"></i> Abrir en YouTube Music
-                                        </a>
-                                    </li>
-                                </ul>
-                            </div>
-
-                            <button type="button" id="curator-btn-clear" class="btn btn-sm btn-outline-secondary rounded-pill px-2.5 py-1 text-secondary" style="font-size: 0.75rem;" title="Vaciar selección actual">
-                                <i class="fa-solid fa-eraser me-1"></i> Limpiar
+                            <button type="button" id="curator-btn-save-cloud" class="btn btn-sm btn-outline-brand rounded-pill px-3 py-1 fw-semibold text-white" style="font-size: 0.75rem;" title="Publicar este tracklist en Molva (Supabase)">
+                                <i class="fa-solid fa-cloud-arrow-up me-1"></i> Guardar en Molva
                             </button>
                             <button class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 text-white" style="font-size: 0.74rem;" onclick="switchAppView('home')">
                                 <i class="fa-solid fa-arrow-left me-1"></i> Inicio
@@ -712,30 +687,6 @@
                         </div>
                     </div>
 
-                    <!-- Posicionamiento Próxima Playlist (Solo visible en el ciclo que se aproxima) -->
-                    <div id="curator-upcoming-panel" class="curator-upcoming-card mb-3 d-none">
-                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2 pb-2 border-bottom border-secondary border-opacity-15">
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="badge rounded-pill" style="background: rgba(168, 85, 247, 0.22); color: #e9d5ff; border: 1px solid rgba(168, 85, 247, 0.45); font-size: 0.68rem;">
-                                    <i class="fa-solid fa-bolt me-1"></i> Próxima Playlist
-                                </span>
-                                <span class="fw-bold text-white" style="font-size: 0.85rem;">Posicionamiento según streams (Top 25 candidatas)</span>
-                            </div>
-                            <div class="d-flex align-items-center gap-2 flex-wrap">
-                                <span id="curator-upcoming-progress" class="text-secondary" style="font-size: 0.72rem;"></span>
-                                <span id="curator-upcoming-cut-badge" class="badge rounded-pill bg-dark border border-secondary border-opacity-30 text-warning" style="font-size: 0.7rem;"></span>
-                                <button type="button" id="curator-upcoming-toggle" class="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0 text-secondary" style="font-size: 0.68rem;" onclick="toggleCuratorUpcomingBody()">
-                                    Ocultar
-                                </button>
-                            </div>
-                        </div>
-                        <div id="curator-upcoming-body">
-                            <div id="curator-upcoming-list" class="curator-upcoming-scroll d-flex flex-column gap-1.5">
-                                <!-- Injected dynamically for upcoming cycle -->
-                            </div>
-                        </div>
-                    </div>
-
                     <!-- Selector Móvil de Pestañas (< 992px) -->
                     <div class="d-lg-none mb-3">
                         <div class="btn-group w-100" role="group">
@@ -743,20 +694,20 @@
                                 <i class="fa-solid fa-list-check me-1"></i> Mi Tracklist (<span id="curator-selected-num">0</span>)
                             </button>
                             <button type="button" id="curator-tab-bench" class="btn btn-sm btn-dark border border-secondary border-opacity-30" style="font-size: 0.78rem;">
-                                <i class="fa-solid fa-box-archive me-1"></i> Banco (<span id="curator-bench-num">0</span>)
+                                <i class="fa-solid fa-bolt me-1"></i> <span id="curator-tab-bench-label">Próxima</span> (<span id="curator-bench-num">0</span>)
                             </button>
                         </div>
                     </div>
 
                     <!-- Espacio de Trabajo Principal (2 Columnas en Desktop) -->
                     <div class="row g-3 curator-workspace">
-                        <!-- COLUMNA 1: BANCO DE CANCIONES Y BUSCADOR -->
+                        <!-- COLUMNA 1: PRÓXIMA PLAYLIST / CANDIDATAS -->
                         <div id="curator-bench-view" class="col-12 col-lg-5 col-xl-5 d-none d-lg-block">
                             <div class="curator-pane-card h-100">
                                 <div class="d-flex align-items-center justify-content-between mb-2 pb-2 border-bottom border-secondary border-opacity-15 gap-2 flex-wrap">
                                     <div class="d-flex align-items-center gap-1.5">
-                                        <i class="fa-solid fa-box-archive text-purple opacity-75"></i>
-                                        <span class="fw-bold text-white small">Banco de Candidatos</span>
+                                        <i id="curator-candidates-icon" class="fa-solid fa-bolt text-purple"></i>
+                                        <span id="curator-candidates-title" class="fw-bold text-white small">Próxima Playlist · Top 25</span>
                                         <span class="badge bg-dark border border-secondary border-opacity-30 text-secondary" style="font-size: 0.68rem;">
                                             <span id="curator-bench-count-badge">0</span>
                                         </span>
@@ -769,9 +720,15 @@
                                     </div>
                                 </div>
 
+                                <!-- Progreso y Corte (solo ciclo próximo) -->
+                                <div id="curator-upcoming-meta-bar" class="d-none align-items-center justify-content-between flex-wrap gap-1.5 mb-2 px-2 py-1.5 rounded-2" style="background: rgba(168, 85, 247, 0.08); border: 1px solid rgba(168, 85, 247, 0.22); font-size: 0.70rem;">
+                                    <span id="curator-upcoming-progress" class="text-secondary"></span>
+                                    <span id="curator-upcoming-cut-badge" class="text-warning fw-semibold"></span>
+                                </div>
+
                                 <!-- Buscador y Selección Múltiple -->
                                 <div class="mb-2">
-                                    <input type="text" id="curator-bench-search" class="search-input w-100" placeholder="Buscar en banca o catálogo total..." autocomplete="off">
+                                    <input type="text" id="curator-bench-search" class="search-input w-100" placeholder="Buscar canción, artista o catálogo total..." autocomplete="off">
                                 </div>
 
                                 <div class="d-flex align-items-center justify-content-between px-1 mb-2">
@@ -809,15 +766,20 @@
                         <!-- COLUMNA 2: EL TRACKLIST EN VIVO -->
                         <div id="curator-selected-view" class="col-12 col-lg-7 col-xl-7">
                             <div class="curator-pane-card h-100">
-                                <div class="d-flex align-items-center justify-content-between mb-2 pb-2 border-bottom border-secondary border-opacity-15">
+                                <div class="d-flex align-items-center justify-content-between mb-2 pb-2 border-bottom border-secondary border-opacity-15 flex-wrap gap-2">
                                     <div class="d-flex align-items-center gap-1.5">
                                         <i class="fa-solid fa-list-check text-brand opacity-80"></i>
                                         <span class="fw-bold text-white small">Mi Tracklist</span>
                                         <small class="text-muted ms-1 d-none d-sm-inline" style="font-size: 0.70rem;">(Arrastra o edita posición)</small>
                                     </div>
-                                    <span id="curator-counter-badge" class="curator-badge-counter">
-                                        0 / 25 en tracklist
-                                    </span>
+                                    <div class="d-flex align-items-center gap-1.5 flex-wrap">
+                                        <span id="curator-draft-status" class="curator-draft-badge is-neutral">
+                                            Sin borrador
+                                        </span>
+                                        <span id="curator-counter-badge" class="curator-badge-counter">
+                                            0 / 25 en tracklist
+                                        </span>
+                                    </div>
                                 </div>
 
                                 <!-- Lista del Tracklist con Drag and Drop Container -->
@@ -827,6 +789,29 @@
                                      ondragleave="onTracklistContainerDragLeave(event)"
                                      ondrop="onTracklistContainerDrop(event)">
                                     <!-- Injected dynamically -->
+                                </div>
+
+                                <!-- Barra de Borrador y Acciones del Tracklist -->
+                                <div class="curator-draft-footer">
+                                    <div class="d-flex align-items-center gap-2.5 flex-wrap">
+                                        <div class="form-check form-switch mb-0" title="Guardar automáticamente tus cambios en tu borrador de Supabase">
+                                            <input class="form-check-input" type="checkbox" id="curator-draft-autosave" style="cursor: pointer;">
+                                            <label class="form-check-label text-secondary" for="curator-draft-autosave" style="font-size: 0.72rem; cursor: pointer;">
+                                                Autoguardado
+                                            </label>
+                                        </div>
+                                        <button type="button" id="curator-btn-save-draft" class="btn btn-sm btn-brand rounded-pill px-3 py-1 fw-semibold text-white" style="font-size: 0.74rem;" title="Guardar tus selecciones sin enviar a Molva">
+                                            <i class="fa-regular fa-floppy-disk me-1"></i> Guardar borrador
+                                        </button>
+                                    </div>
+                                    <div class="d-flex align-items-center gap-1.5 flex-wrap">
+                                        <button type="button" id="curator-btn-copy" class="btn btn-sm btn-outline-secondary rounded-pill px-2.5 py-1 fw-semibold text-white" style="font-size: 0.72rem;" title="Copiar tracklist en texto">
+                                            <i class="fa-regular fa-copy me-1"></i> Copiar tracklist
+                                        </button>
+                                        <button type="button" id="curator-btn-clear" class="btn btn-sm btn-outline-secondary rounded-pill px-2.5 py-1 text-secondary" style="font-size: 0.72rem;" title="Vaciar selección actual">
+                                            <i class="fa-solid fa-eraser me-1"></i> Limpiar
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </div>

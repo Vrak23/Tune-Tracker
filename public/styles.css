@@ -1576,6 +1576,46 @@ body.modal-open {
     height: 1px;
     background: rgba(251, 191, 36, 0.35);
 }
+.curator-draft-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 0.69rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.curator-draft-badge.is-saved {
+    color: #34d399;
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.3);
+}
+.curator-draft-badge.is-dirty {
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.32);
+}
+.curator-draft-badge.is-saving {
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+}
+.curator-draft-badge.is-neutral {
+    color: #94a3b8;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.curator-draft-footer {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
     
 /* Bottom Navigation Bar & Views Navigation */
 body.with-bottom-nav {

@@ -1429,8 +1429,9 @@ const curatorBenchList = document.getElementById('curator-bench-list');
 const curatorBenchSearch = document.getElementById('curator-bench-search');
 const curatorBtnCopy = document.getElementById('curator-btn-copy');
 const curatorBtnClear = document.getElementById('curator-btn-clear');
-const curatorBtnYtMusic = document.getElementById('curator-btn-ytmusic');
-const curatorBtnSpotify = document.getElementById('curator-btn-spotify');
+const curatorBtnSaveDraft = document.getElementById('curator-btn-save-draft');
+const curatorDraftAutosave = document.getElementById('curator-draft-autosave');
+const curatorDraftStatus = document.getElementById('curator-draft-status');
 
 // Stat Strip DOM
 const statStrip = document.getElementById('stat-strip');
@@ -7213,19 +7214,209 @@ async function renderTrophiesBadgesTab(db) {
 // ----------------------------------------------------
 // CURADOR DE PLAYLISTS SEMESTRALES
 // ----------------------------------------------------
+const CURATOR_DRAFT_STORAGE_KEY = 'tunetracker_curator_draft_v1';
+const CURATOR_DRAFT_AUTOSAVE_KEY = 'tunetracker_curator_draft_autosave';
+
 let curatorSelectedTracks = [];
 let curatorBenchTracks = [];
 let curatorUpcomingCandidates = [];
 let curatorUpcomingCollapsed = false;
+let curatorShowAllCandidates = false;
 let curatorSavedPlaylists = [];
 let curatorSavedPlaylistsLoaded = false;
 let curatorDefaultMolvaSettings = null;
+let curatorDraftAutoSave = localStorage.getItem(CURATOR_DRAFT_AUTOSAVE_KEY) === 'true';
+let curatorDraftDirty = false;
+let curatorDraftSaving = false;
+let curatorDraftSaveTimer = null;
+let curatorDraftErrorMsg = '';
 let curatorCurrentCycleInfo = {
     year: '',
     half: '',
     periodStr: 'Sin periodo seleccionado',
     cycleStart: ''
 };
+
+function readLocalCuratorDraft() {
+    try {
+        const raw = localStorage.getItem(CURATOR_DRAFT_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+function writeLocalCuratorDraft(draft) {
+    try {
+        if (!draft) {
+            localStorage.removeItem(CURATOR_DRAFT_STORAGE_KEY);
+        } else {
+            localStorage.setItem(CURATOR_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+        }
+    } catch {}
+}
+
+function getSavedCuratorDraft() {
+    const profileDraft = getProfileState()?.curatorDraft || null;
+    const localDraft = readLocalCuratorDraft();
+    if (!profileDraft) return localDraft;
+    if (!localDraft) return profileDraft;
+    const pTime = Date.parse(profileDraft.updatedAt || '') || 0;
+    const lTime = Date.parse(localDraft.updatedAt || '') || 0;
+    return pTime >= lTime ? profileDraft : localDraft;
+}
+
+function updateCuratorDraftStatusUI() {
+    const badgeEl = curatorDraftStatus || document.getElementById('curator-draft-status');
+    const saveBtn = curatorBtnSaveDraft || document.getElementById('curator-btn-save-draft');
+    const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
+    const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    const cycleKey = year && half ? `${year}-${half}` : '';
+    const savedDraft = getSavedCuratorDraft();
+    const hasSavedForCycle = Boolean(
+        cycleKey &&
+        savedDraft &&
+        savedDraft.cycleKey === cycleKey &&
+        Array.isArray(savedDraft.tracks) &&
+        savedDraft.tracks.length > 0
+    );
+
+    if (badgeEl) {
+        badgeEl.classList.remove('is-saved', 'is-dirty', 'is-saving', 'is-neutral');
+        if (curatorDraftSaving) {
+            badgeEl.classList.add('is-saving');
+            badgeEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Guardando...';
+        } else if (curatorDraftErrorMsg) {
+            badgeEl.classList.add('is-dirty');
+            badgeEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> ${curatorDraftErrorMsg}`;
+        } else if (curatorDraftDirty) {
+            badgeEl.classList.add('is-dirty');
+            badgeEl.innerHTML = '<i class="fa-solid fa-circle-dot"></i> Cambios sin guardar';
+        } else if (hasSavedForCycle) {
+            badgeEl.classList.add('is-saved');
+            badgeEl.innerHTML = '<i class="fa-solid fa-check"></i> Borrador guardado';
+        } else {
+            badgeEl.classList.add('is-neutral');
+            badgeEl.textContent = 'Sin borrador';
+        }
+    }
+
+    if (saveBtn) {
+        saveBtn.disabled = curatorDraftSaving;
+        if (curatorDraftDirty) {
+            saveBtn.classList.add('btn-brand', 'text-white');
+            saveBtn.classList.remove('btn-outline-secondary');
+        } else if (hasSavedForCycle) {
+            saveBtn.classList.remove('btn-brand', 'text-white');
+            saveBtn.classList.add('btn-outline-secondary');
+        } else {
+            saveBtn.classList.add('btn-brand', 'text-white');
+            saveBtn.classList.remove('btn-outline-secondary');
+        }
+    }
+}
+
+function applySavedDraftForCycle(year, half) {
+    if (!year || !half) return false;
+    const cycleKey = `${year}-${half}`;
+    const draft = getSavedCuratorDraft();
+    if (!draft || draft.cycleKey !== cycleKey) {
+        curatorDraftDirty = false;
+        curatorDraftErrorMsg = '';
+        updateCuratorDraftStatusUI();
+        return false;
+    }
+
+    if (curatorPlaylistName && typeof draft.playlistName === 'string' && draft.playlistName.trim()) {
+        curatorPlaylistName.value = draft.playlistName.trim();
+        localStorage.setItem('curator_playlist_name', curatorPlaylistName.value);
+    }
+    if (curatorTargetCount && draft.targetCount) {
+        curatorTargetCount.value = draft.targetCount;
+    }
+    if (curatorExcludePast && typeof draft.excludePast === 'boolean') {
+        curatorExcludePast.checked = draft.excludePast;
+    }
+
+    curatorSelectedTracks = Array.isArray(draft.tracks) ? draft.tracks.map(t => ({ ...t })) : [];
+    curatorDraftDirty = false;
+    curatorDraftErrorMsg = '';
+    updateCuratorDraftStatusUI();
+    return curatorSelectedTracks.length > 0;
+}
+
+async function saveCuratorDraft({ silent = false } = {}) {
+    const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
+    const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    if (!year || !half) {
+        if (!silent) alert('Selecciona primero un año y un periodo antes de guardar tu borrador.');
+        return false;
+    }
+    if (curatorDraftSaving) return false;
+
+    const draft = {
+        cycleKey: `${year}-${half}`,
+        year: String(year),
+        half: String(half),
+        playlistName: (curatorPlaylistName?.value || '').trim(),
+        targetCount: parseInt(curatorTargetCount?.value || '25', 10) || 25,
+        excludePast: curatorExcludePast ? curatorExcludePast.checked : true,
+        tracks: (curatorSelectedTracks || []).map(t => ({ ...t })),
+        updatedAt: new Date().toISOString()
+    };
+
+    try {
+        curatorDraftSaving = true;
+        curatorDraftErrorMsg = '';
+        updateCuratorDraftStatusUI();
+
+        writeLocalCuratorDraft(draft);
+        const st = getProfileState();
+        st.curatorDraft = draft;
+        st.streamOverrides = getCustomStreamOverrides();
+        localStorage.setItem(PROFILE_KEY, JSON.stringify(st));
+
+        const syncedToSupabase = await pushProfileToCloud();
+        curatorDraftDirty = !syncedToSupabase;
+        if (!syncedToSupabase) {
+            curatorDraftErrorMsg = 'Guardado local (sin conexión a Supabase)';
+        }
+
+        if (!silent && typeof showEngagementToast === 'function') {
+            if (syncedToSupabase) {
+                const count = draft.tracks.length;
+                const desc = count > 0
+                    ? `Se guardaron ${count} canciones en tu borrador (${year} · ${half === '1' ? '1ra' : '2da'} Mitad) sin modificar Molva.`
+                    : `Borrador de ${year} · ${half === '1' ? '1ra' : '2da'} Mitad limpiado en Supabase.`;
+                showEngagementToast('<i class="fa-regular fa-floppy-disk text-success"></i>', 'Borrador Guardado', desc);
+            } else {
+                showEngagementToast('<i class="fa-solid fa-triangle-exclamation text-warning"></i>', 'Guardado solo local', 'No se pudo sincronizar con Supabase en este momento.');
+            }
+        }
+        return syncedToSupabase;
+    } catch (e) {
+        console.warn('Error guardando borrador del curador:', e);
+        curatorDraftErrorMsg = 'Error al guardar';
+        return false;
+    } finally {
+        curatorDraftSaving = false;
+        updateCuratorDraftStatusUI();
+    }
+}
+
+function markCuratorDraftChanged() {
+    curatorDraftDirty = true;
+    curatorDraftErrorMsg = '';
+    updateCuratorDraftStatusUI();
+    if (curatorDraftAutoSave) {
+        clearTimeout(curatorDraftSaveTimer);
+        curatorDraftSaveTimer = setTimeout(() => {
+            saveCuratorDraft({ silent: true });
+        }, 1000);
+    }
+}
 
 async function loadUsedPlaylistTracksFromSupabase(force = false) {
     if (curatorSavedPlaylistsLoaded && !force) return curatorSavedPlaylists;
@@ -7370,6 +7561,11 @@ async function initCuratorSectionIfNeeded() {
     }
     syncCuratorCycleSelectors();
 
+    const autosaveToggle = curatorDraftAutosave || document.getElementById('curator-draft-autosave');
+    if (autosaveToggle) {
+        autosaveToggle.checked = curatorDraftAutoSave;
+    }
+
     if (curatorPlaylistName && !curatorPlaylistName.value) {
         const cached = localStorage.getItem('curator_playlist_name');
         if (cached) {
@@ -7382,17 +7578,22 @@ async function initCuratorSectionIfNeeded() {
     let half = curatorHalf?.value || '';
     if (!year || !half) {
         const upcoming = getUpcomingCuratorCycle();
-        if (curatorYear) curatorYear.value = upcoming.year;
-        if (curatorHalf) curatorHalf.value = upcoming.half;
+        year = upcoming.year;
+        half = upcoming.half;
+        if (curatorYear) curatorYear.value = year;
+        if (curatorHalf) curatorHalf.value = half;
         syncCuratorCycleSelectors();
         updateCuratorDefaultNameSuggestion();
         await Promise.all([
+            pullProfileFromCloud().catch(() => {}),
             loadUsedPlaylistTracksFromSupabase(),
             typeof fetchLastFmDelta === 'function' ? fetchLastFmDelta().catch(() => {}) : Promise.resolve()
         ]);
-        await loadCuratorCandidates(false);
+        const hasDraft = applySavedDraftForCycle(year, half);
+        await loadCuratorCandidates(false, hasDraft);
     } else {
         loadUsedPlaylistTracksFromSupabase().then(() => renderCuratorView()).catch(() => {});
+        updateCuratorDraftStatusUI();
     }
 }
 window.openPlaylistCurator = openPlaylistCurator;
@@ -7412,6 +7613,30 @@ function updateCuratorDefaultNameSuggestion() {
     }
 }
 
+function handleCuratorCycleSelectorChange(isYearChange) {
+    const newYear = curatorYear?.value || '';
+    const newHalf = curatorHalf?.value || '';
+    const prevYear = curatorCurrentCycleInfo.year || '';
+    const prevHalf = curatorCurrentCycleInfo.half || '';
+
+    if (curatorDraftDirty && curatorSelectedTracks.length > 0 && prevYear && prevHalf && (newYear !== prevYear || newHalf !== prevHalf)) {
+        if (!confirm('Tienes cambios sin guardar en tu borrador actual. ¿Deseas cambiar de etapa sin guardarlos?')) {
+            if (isYearChange && curatorYear && prevYear) curatorYear.value = prevYear;
+            if (!isYearChange && curatorHalf && prevHalf) curatorHalf.value = prevHalf;
+            syncCuratorCycleSelectors();
+            return;
+        }
+    }
+
+    syncCuratorCycleSelectors();
+    curatorShowAllCandidates = false;
+    if (!applySavedDraftForCycle(newYear, newHalf)) {
+        curatorSelectedTracks = [];
+        updateCuratorDefaultNameSuggestion();
+    }
+    loadCuratorCandidates(false, curatorSelectedTracks.length > 0);
+}
+
 function initCuratorEvents() {
     if (curatorPlaylistName) {
         const cached = localStorage.getItem('curator_playlist_name');
@@ -7420,35 +7645,53 @@ function initCuratorEvents() {
         }
         curatorPlaylistName.addEventListener('input', () => {
             localStorage.setItem('curator_playlist_name', curatorPlaylistName.value.trim());
+            const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
+            const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+            const savedDraft = getSavedCuratorDraft();
+            const hasSaved = Boolean(year && half && savedDraft?.cycleKey === `${year}-${half}`);
+            if (curatorSelectedTracks.length > 0 || hasSaved) {
+                markCuratorDraftChanged();
+            }
         });
     }
     if (curatorBtnSaveCloud) {
         curatorBtnSaveCloud.addEventListener('click', () => promptAndSaveCuratorToCloud());
     }
+    if (curatorBtnSaveDraft) {
+        curatorBtnSaveDraft.addEventListener('click', () => saveCuratorDraft({ silent: false }));
+    }
+    if (curatorDraftAutosave) {
+        curatorDraftAutosave.checked = curatorDraftAutoSave;
+        curatorDraftAutosave.addEventListener('change', (e) => {
+            curatorDraftAutoSave = Boolean(e.target.checked);
+            try {
+                localStorage.setItem(CURATOR_DRAFT_AUTOSAVE_KEY, String(curatorDraftAutoSave));
+            } catch {}
+            if (curatorDraftAutoSave && curatorDraftDirty) {
+                saveCuratorDraft({ silent: true });
+            }
+        });
+    }
     if (curatorBtnGenerate) {
         curatorBtnGenerate.addEventListener('click', generateCuratorSelection);
     }
     if (curatorYear) {
-        curatorYear.addEventListener('change', () => {
-            syncCuratorCycleSelectors();
-            updateCuratorDefaultNameSuggestion();
-            const shouldAutoSelect = curatorSelectedTracks.length > 0;
-            loadCuratorCandidates(shouldAutoSelect);
-        });
+        curatorYear.addEventListener('change', () => handleCuratorCycleSelectorChange(true));
     }
     if (curatorHalf) {
-        curatorHalf.addEventListener('change', () => {
-            syncCuratorCycleSelectors();
-            updateCuratorDefaultNameSuggestion();
-            const shouldAutoSelect = curatorSelectedTracks.length > 0;
-            loadCuratorCandidates(shouldAutoSelect);
-        });
+        curatorHalf.addEventListener('change', () => handleCuratorCycleSelectorChange(false));
     }
     if (curatorExcludePast) {
         curatorExcludePast.addEventListener('change', () => {
             if (typeof clearBenchSelection === 'function') clearBenchSelection();
             renderCuratorView();
-            triggerGoogleDriveAutoSync();
+            const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
+            const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+            const savedDraft = getSavedCuratorDraft();
+            const hasSaved = Boolean(year && half && savedDraft?.cycleKey === `${year}-${half}`);
+            if (curatorSelectedTracks.length > 0 || hasSaved) {
+                markCuratorDraftChanged();
+            }
         });
     }
     if (curatorTargetCount) {
@@ -7457,6 +7700,13 @@ function initCuratorEvents() {
             if (newTarget < 5) curatorTargetCount.value = 5;
             if (newTarget > 50) curatorTargetCount.value = 50;
             renderCuratorView();
+            const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
+            const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+            const savedDraft = getSavedCuratorDraft();
+            const hasSaved = Boolean(year && half && savedDraft?.cycleKey === `${year}-${half}`);
+            if (curatorSelectedTracks.length > 0 || hasSaved) {
+                markCuratorDraftChanged();
+            }
         });
     }
 
@@ -7486,12 +7736,6 @@ function initCuratorEvents() {
     }
     if (curatorBtnClear) {
         curatorBtnClear.addEventListener('click', clearCuratorSelection);
-    }
-    if (curatorBtnYtMusic) {
-        curatorBtnYtMusic.addEventListener('click', exportCuratorYouTubeMusic);
-    }
-    if (curatorBtnSpotify) {
-        curatorBtnSpotify.addEventListener('click', createCuratorSpotifyPlaylist);
     }
 }
 
@@ -7690,27 +7934,28 @@ async function loadCuratorCandidates(autoSelect = true, preserveSelected = false
         .filter(item => !item.isUsedInPlaylist)
         .slice(0, 25);
 
+    // Guardamos la lista completa ordenada en curatorBenchTracks;
+    // renderCuratorBenchList filtra por búsqueda, switch y selección sin perder los puestos #1..#25
+    curatorBenchTracks = allCandidates;
+
     if (preserveSelected && Array.isArray(curatorSelectedTracks) && curatorSelectedTracks.length > 0) {
-        const selectedKeys = new Set(curatorSelectedTracks.map(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`));
-        curatorBenchTracks = allCandidates.filter(item => !selectedKeys.has(`${normalizeKey(item.name)}:::${normalizeKey(item.artist)}`));
+        const candidateByKey = new Map(allCandidates.map(item => [`${normalizeKey(item.name)}:::${normalizeKey(item.artist)}`, item]));
+        curatorSelectedTracks = curatorSelectedTracks.map(t => {
+            const k = `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`;
+            const fresh = candidateByKey.get(k);
+            return fresh ? { ...t, ...fresh } : t;
+        });
     } else {
         curatorSelectedTracks = [];
-        curatorBenchTracks = [];
-
         if (autoSelect) {
             for (const item of allCandidates) {
-                if (excludePast && item.isUsedInPlaylist) {
-                    curatorBenchTracks.push(item);
+                if (excludePast && item.isUsedInPlaylist) continue;
+                if (curatorSelectedTracks.length < targetCount) {
+                    curatorSelectedTracks.push(item);
                 } else {
-                    if (curatorSelectedTracks.length < targetCount) {
-                        curatorSelectedTracks.push(item);
-                    } else {
-                        curatorBenchTracks.push(item);
-                    }
+                    break;
                 }
             }
-        } else {
-            curatorBenchTracks = allCandidates;
         }
     }
 
@@ -7724,8 +7969,13 @@ async function generateCuratorSelection() {
         alert('Por favor selecciona primero un año y un periodo (1ra o 2da mitad) en los selectores superiores.');
         return;
     }
+    if (curatorSelectedTracks.length > 0) {
+        if (!confirm('Ya tienes canciones seleccionadas en Mi Tracklist. ¿Deseas reemplazarlas con la selección automática?')) {
+            return;
+        }
+    }
     await loadCuratorCandidates(true);
-    triggerGoogleDriveAutoSync();
+    markCuratorDraftChanged();
 }
 
 // ====================================================
@@ -7790,24 +8040,20 @@ window.onTracklistDrop = function(event, targetIndex) {
         if (dropIndex > curatorSelectedTracks.length) dropIndex = curatorSelectedTracks.length;
         curatorSelectedTracks.splice(dropIndex, 0, moved);
         renderCuratorSelectedList();
-        triggerGoogleDriveAutoSync();
+        markCuratorDraftChanged();
     } else if (payload.source === 'bench') {
         const name = payload.data?.name || payload.name;
         const artist = payload.data?.artist || payload.artist;
-        let trackObj = null;
-
-        const bIdx = curatorBenchTracks.findIndex(t => t.name === name && t.artist === artist);
-        if (bIdx !== -1) {
-            [trackObj] = curatorBenchTracks.splice(bIdx, 1);
-        } else if (payload.data) {
-            trackObj = payload.data;
-        }
-
-        if (trackObj) {
-            if (dropIndex > curatorSelectedTracks.length) dropIndex = curatorSelectedTracks.length;
-            curatorSelectedTracks.splice(dropIndex, 0, trackObj);
-            renderCuratorView();
-            triggerGoogleDriveAutoSync();
+        const trackKey = `${normalizeKey(name)}:::${normalizeKey(artist)}`;
+        const alreadyInList = curatorSelectedTracks.some(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}` === trackKey);
+        if (!alreadyInList) {
+            const trackObj = curatorBenchTracks.find(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}` === trackKey) || payload.data;
+            if (trackObj) {
+                if (dropIndex > curatorSelectedTracks.length) dropIndex = curatorSelectedTracks.length;
+                curatorSelectedTracks.splice(dropIndex, 0, { ...trackObj });
+                renderCuratorView();
+                markCuratorDraftChanged();
+            }
         }
     }
     draggedCuratorTrack = null;
@@ -7867,19 +8113,15 @@ window.onTracklistContainerDrop = function(event) {
     if (payload.source === 'bench') {
         const name = payload.data?.name || payload.name;
         const artist = payload.data?.artist || payload.artist;
-        let trackObj = null;
-
-        const bIdx = curatorBenchTracks.findIndex(t => t.name === name && t.artist === artist);
-        if (bIdx !== -1) {
-            [trackObj] = curatorBenchTracks.splice(bIdx, 1);
-        } else if (payload.data) {
-            trackObj = payload.data;
-        }
-
-        if (trackObj) {
-            curatorSelectedTracks.push(trackObj);
-            renderCuratorView();
-            triggerGoogleDriveAutoSync();
+        const trackKey = `${normalizeKey(name)}:::${normalizeKey(artist)}`;
+        const alreadyInList = curatorSelectedTracks.some(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}` === trackKey);
+        if (!alreadyInList) {
+            const trackObj = curatorBenchTracks.find(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}` === trackKey) || payload.data;
+            if (trackObj) {
+                curatorSelectedTracks.push({ ...trackObj });
+                renderCuratorView();
+                markCuratorDraftChanged();
+            }
         }
     } else if (payload.source === 'tracklist') {
         const fromIdx = payload.index;
@@ -7887,7 +8129,7 @@ window.onTracklistContainerDrop = function(event) {
             const [moved] = curatorSelectedTracks.splice(fromIdx, 1);
             curatorSelectedTracks.push(moved);
             renderCuratorSelectedList();
-            triggerGoogleDriveAutoSync();
+            markCuratorDraftChanged();
         }
     }
     draggedCuratorTrack = null;
@@ -7931,37 +8173,41 @@ window.clearBenchSelection = function() {
 
 window.addSelectedBenchTracks = function() {
     if (curatorBenchSelectedKeys.size === 0) return;
-    const countToAdd = curatorBenchSelectedKeys.size;
 
-    const remainingBench = [];
+    const existingKeys = new Set(curatorSelectedTracks.map(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`));
     const activeDb = currentSource === 'unified' ? unifiedDb : spotifyDb;
+    let addedCount = 0;
 
     for (const t of curatorBenchTracks) {
         const k = `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`;
         if (curatorBenchSelectedKeys.has(k)) {
-            curatorSelectedTracks.push(t);
+            if (!existingKeys.has(k)) {
+                curatorSelectedTracks.push({ ...t });
+                existingKeys.add(k);
+                addedCount++;
+            }
             curatorBenchSelectedKeys.delete(k);
-        } else {
-            remainingBench.push(t);
         }
     }
-    curatorBenchTracks = remainingBench;
 
     if (curatorBenchSelectedKeys.size > 0 && activeDb && activeDb.tracksLookup) {
-        for (const k of curatorBenchSelectedKeys) {
-            const t = activeDb.tracksLookup[k];
-            if (t) {
-                curatorSelectedTracks.push({
-                    name: t.name,
-                    artist: t.artist,
-                    album: t.album,
-                    uri: t.uri,
-                    plays: t.plays || 0,
-                    first: t.first,
-                    isPastYear: true,
-                    isSurgeOrPeak: false
-                });
-            }
+        for (const t of Object.values(activeDb.tracksLookup)) {
+            const k = `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`;
+            if (!curatorBenchSelectedKeys.has(k) || existingKeys.has(k)) continue;
+            curatorSelectedTracks.push({
+                name: t.name,
+                artist: t.artist,
+                album: t.album,
+                uri: t.uri,
+                plays: t.plays || 0,
+                first: t.first,
+                isUsedInPlaylist: false,
+                isPastYear: false,
+                isSurgeOrPeak: false
+            });
+            existingKeys.add(k);
+            curatorBenchSelectedKeys.delete(k);
+            addedCount++;
         }
     }
 
@@ -7970,10 +8216,11 @@ window.addSelectedBenchTracks = function() {
     if (selectAllCb) selectAllCb.checked = false;
 
     renderCuratorView();
-    triggerGoogleDriveAutoSync();
-
-    if (typeof showEngagementToast === 'function') {
-        showEngagementToast('<i class="fa-solid fa-list-check text-brand"></i>', 'Tracklist Actualizado', `Se añadieron ${countToAdd} canciones al tracklist.`);
+    if (addedCount > 0) {
+        markCuratorDraftChanged();
+        if (typeof showEngagementToast === 'function') {
+            showEngagementToast('<i class="fa-solid fa-list-check text-brand"></i>', 'Tracklist Actualizado', `Se añadieron ${addedCount} canciones al tracklist.`);
+        }
     }
 };
 
@@ -8007,46 +8254,41 @@ window.shuffleCuratorTracklist = function() {
     }
 };
 
-window.toggleCuratorUpcomingBody = function() {
-    curatorUpcomingCollapsed = !curatorUpcomingCollapsed;
-    const bodyEl = document.getElementById('curator-upcoming-body');
-    const toggleBtn = document.getElementById('curator-upcoming-toggle');
-    if (bodyEl) bodyEl.classList.toggle('d-none', curatorUpcomingCollapsed);
-    if (toggleBtn) toggleBtn.textContent = curatorUpcomingCollapsed ? 'Mostrar' : 'Ocultar';
-};
-
-window.addUpcomingCandidateToTracklist = function(index) {
-    const candidate = curatorUpcomingCandidates[index];
-    if (!candidate) return;
-    const key = `${normalizeKey(candidate.name)}:::${normalizeKey(candidate.artist)}`;
-    const alreadyInList = curatorSelectedTracks.some(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}` === key);
-    if (alreadyInList) return;
-
-    const bIdx = curatorBenchTracks.findIndex(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}` === key);
-    if (bIdx !== -1) {
-        const [item] = curatorBenchTracks.splice(bIdx, 1);
-        curatorSelectedTracks.push(item);
-    } else {
-        curatorSelectedTracks.push({ ...candidate });
-    }
-    renderCuratorView();
-    triggerGoogleDriveAutoSync();
+window.toggleCuratorShowAllCandidates = function() {
+    curatorShowAllCandidates = !curatorShowAllCandidates;
+    renderCuratorBenchList();
 };
 
 function renderCuratorUpcomingPanel() {
-    const panelEl = document.getElementById('curator-upcoming-panel');
-    const listEl = document.getElementById('curator-upcoming-list');
+    const metaBarEl = document.getElementById('curator-upcoming-meta-bar');
     const progressEl = document.getElementById('curator-upcoming-progress');
     const cutBadgeEl = document.getElementById('curator-upcoming-cut-badge');
-    if (!panelEl || !listEl) return;
+    const titleEl = document.getElementById('curator-candidates-title');
+    const iconEl = document.getElementById('curator-candidates-icon');
+    const tabLabelEl = document.getElementById('curator-tab-bench-label');
 
     const { year, half, cycleWindowStartMs, cycleWindowEndMs } = curatorCurrentCycleInfo;
-    if (!isUpcomingCuratorCycle(year, half)) {
-        panelEl.classList.add('d-none');
+    const isUpcoming = isUpcomingCuratorCycle(year, half);
+
+    if (titleEl) {
+        titleEl.textContent = isUpcoming ? 'Próxima Playlist · Top 25' : 'Candidatas del Periodo';
+    }
+    if (iconEl) {
+        iconEl.className = isUpcoming ? 'fa-solid fa-bolt text-purple' : 'fa-solid fa-box-archive text-purple opacity-75';
+    }
+    if (tabLabelEl) {
+        tabLabelEl.textContent = isUpcoming ? 'Próxima' : 'Candidatas';
+    }
+
+    if (!metaBarEl) return;
+    if (!isUpcoming) {
+        metaBarEl.classList.add('d-none');
+        metaBarEl.classList.remove('d-flex');
         return;
     }
 
-    panelEl.classList.remove('d-none');
+    metaBarEl.classList.remove('d-none');
+    metaBarEl.classList.add('d-flex');
 
     if (progressEl && cycleWindowStartMs && cycleWindowEndMs) {
         const nowMs = Date.now();
@@ -8054,76 +8296,22 @@ function renderCuratorUpcomingPanel() {
         const elapsedDays = Math.min(totalDays, Math.max(1, Math.floor((nowMs - cycleWindowStartMs) / 86400000) + 1));
         const pct = Math.min(100, Math.round((elapsedDays / totalDays) * 100));
         const checkedTxt = curatorCurrentCycleInfo.checkedPlaylistsCount
-            ? ` · ${curatorCurrentCycleInfo.checkedPlaylistsCount} playlists filtradas`
+            ? ` · ${curatorCurrentCycleInfo.checkedPlaylistsCount} playlists Molva`
             : '';
-        progressEl.textContent = `Día ${elapsedDays} de ${totalDays} (${pct}%)${checkedTxt}`;
+        progressEl.textContent = `Día ${elapsedDays}/${totalDays} (${pct}%)${checkedTxt}`;
     }
 
     const targetCount = parseInt(curatorTargetCount?.value, 10) || 25;
     const candidates = curatorUpcomingCandidates || [];
-
-    if (candidates.length === 0) {
-        if (cutBadgeEl) cutBadgeEl.textContent = 'Sin streams aún';
-        listEl.innerHTML = '<div class="text-center text-secondary py-3 small">Aún no hay reproducciones acumuladas desde el inicio de este ciclo.</div>';
-        return;
-    }
-
-    const cutIndex = Math.min(targetCount, candidates.length) - 1;
-    const cutPlays = candidates[cutIndex]?.plays || 0;
     if (cutBadgeEl) {
-        cutBadgeEl.textContent = `Corte Top ${targetCount}: ${cutPlays} streams`;
+        if (candidates.length === 0) {
+            cutBadgeEl.textContent = 'Sin streams aún';
+        } else {
+            const cutIndex = Math.min(targetCount, candidates.length) - 1;
+            const cutPlays = candidates[cutIndex]?.plays || 0;
+            cutBadgeEl.textContent = `Corte Top ${targetCount}: ${cutPlays} streams`;
+        }
     }
-
-    const selectedKeys = new Set(curatorSelectedTracks.map(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`));
-
-    let html = '';
-    candidates.forEach((t, idx) => {
-        const rank = idx + 1;
-        const inCut = rank <= targetCount;
-        if (idx === targetCount) {
-            html += `<div class="curator-cut-divider">Línea de corte (Top ${targetCount}) · En pelea hacia #${targetCount}</div>`;
-        }
-
-        const trackName = t.name || 'Sin título';
-        const trackArtist = t.artist || 'Artista desconocido';
-        const key = `${normalizeKey(trackName)}:::${normalizeKey(trackArtist)}`;
-        const isInTracklist = selectedKeys.has(key);
-        const artKey = `track::${normalizeKey(trackName)}::${normalizeKey(trackArtist)}`;
-        const coverImg = artCache[artKey] || FALLBACK_ART_SVG;
-        const imgId = `curator-art-up-${idx}`;
-        const diff = t.plays - cutPlays;
-        const diffLabel = inCut
-            ? (rank === targetCount ? 'En corte' : `+${diff}`)
-            : (diff === 0 ? 'Empate' : `${diff}`);
-
-        html += `
-            <div class="curator-upcoming-row ${inCut ? 'is-in-cut' : 'is-bubble'}">
-                <span class="curator-rank-pill ${inCut ? 'in-cut' : 'bubble'}">#${rank}</span>
-                <img id="${imgId}" src="${coverImg}" loading="lazy" decoding="async" class="rounded flex-shrink-0" style="width: 30px; height: 30px; object-fit: cover;" onerror="safeImgError(this)" alt="Cover">
-                <div class="curator-track-info">
-                    <div class="curator-track-title" style="font-size: 0.78rem;" title="${trackName}">${trackName}</div>
-                    <div class="d-flex align-items-center gap-1.5 flex-wrap">
-                        <span class="curator-track-artist" style="font-size: 0.69rem;" title="${trackArtist}">${trackArtist}</span>
-                        ${t.isFromPastStage ? `<span class="curator-badge-past" title="De etapa anterior, nunca usada en playlist previa">Elegible</span>` : ''}
-                    </div>
-                </div>
-                <div class="d-flex align-items-center gap-1.5 flex-shrink-0 ms-auto">
-                    <span class="text-secondary" style="font-size: 0.68rem;" title="Diferencia vs puesto de corte #${targetCount}">${diffLabel}</span>
-                    <span class="curator-badge-plays" title="${t.plays} streams en esta etapa">${t.plays}</span>
-                    ${isInTracklist
-                        ? '<span class="badge rounded-pill" style="background: rgba(34,197,94,0.16); color: #4ade80; border: 1px solid rgba(34,197,94,0.35); font-size: 0.64rem;">En lista</span>'
-                        : `<button type="button" class="btn btn-sm btn-outline-brand rounded-circle p-0 d-flex align-items-center justify-content-center" style="width: 24px; height: 24px;" onclick="addUpcomingCandidateToTracklist(${idx})" title="Añadir a Mi Tracklist"><i class="fa-solid fa-plus" style="font-size: 0.66rem;"></i></button>`
-                    }
-                </div>
-            </div>
-        `;
-
-        if (!artCache[artKey]) {
-            resolveSpotifyArtwork(trackName, trackArtist, 'track', imgId);
-        }
-    });
-
-    listEl.innerHTML = html;
 }
 
 function renderCuratorView() {
@@ -8133,10 +8321,6 @@ function renderCuratorView() {
 
     const targetCount = parseInt(curatorTargetCount?.value, 10) || 25;
     const selectedCount = curatorSelectedTracks.length;
-    const exportCount = document.getElementById('curator-export-count');
-    if (exportCount) {
-        exportCount.textContent = `${selectedCount} canción${selectedCount === 1 ? '' : 'es'} lista${selectedCount === 1 ? '' : 's'}`;
-    }
 
     if (curatorCounterBadge) {
         curatorCounterBadge.textContent = `${selectedCount} / ${targetCount} en tracklist`;
@@ -8155,19 +8339,12 @@ function renderCuratorView() {
         }
     }
 
-    const excludePast = curatorExcludePast ? curatorExcludePast.checked : true;
-    const benchCount = excludePast
-        ? curatorBenchTracks.filter(t => !t.isUsedInPlaylist).length
-        : curatorBenchTracks.length;
-
     if (curatorSelectedNum) curatorSelectedNum.textContent = selectedCount;
-    if (curatorBenchNum) curatorBenchNum.textContent = benchCount;
-    const benchBadge = document.getElementById('curator-bench-count-badge');
-    if (benchBadge) benchBadge.textContent = benchCount;
 
     renderCuratorUpcomingPanel();
     renderCuratorSelectedList();
     renderCuratorBenchList();
+    updateCuratorDraftStatusUI();
 }
 
 window.changeCuratorTrackPosition = function(fromIndex, newPosVal) {
@@ -8189,7 +8366,7 @@ window.changeCuratorTrackPosition = function(fromIndex, newPosVal) {
     const [moved] = curatorSelectedTracks.splice(fromIndex, 1);
     curatorSelectedTracks.splice(toIndex, 0, moved);
     renderCuratorSelectedList();
-    triggerGoogleDriveAutoSync();
+    markCuratorDraftChanged();
 };
 
 function renderCuratorSelectedList() {
@@ -8288,9 +8465,9 @@ function renderCuratorBenchList() {
         curatorBenchList.innerHTML = `
             <div class="text-center py-5 text-secondary">
                 <i class="fa-solid fa-layer-group fs-2 mb-2 text-secondary opacity-40"></i>
-                <div class="fw-semibold text-white mb-1">Banco en espera</div>
+                <div class="fw-semibold text-white mb-1">Candidatas en espera</div>
                 <div class="small text-muted" style="max-width: 300px; margin: 0 auto; font-size: 0.74rem;">
-                    Selecciona un año y un periodo arriba para cargar los candidatos de la banca.
+                    Selecciona un año y un periodo arriba para cargar las candidatas.
                 </div>
             </div>
         `;
@@ -8299,13 +8476,16 @@ function renderCuratorBenchList() {
 
     const query = (curatorBenchSearch?.value || '').trim().toLowerCase();
     const excludePast = curatorExcludePast ? curatorExcludePast.checked : true;
+    const isUpcoming = isUpcomingCuratorCycle(curatorCurrentCycleInfo.year, curatorCurrentCycleInfo.half);
+    const targetCount = parseInt(curatorTargetCount?.value, 10) || 25;
+    const selectedKeys = new Set(curatorSelectedTracks.map(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`));
 
-    // Si el filtro "Excluir ya en playlists" está activado, filtramos de base las ya usadas
-    let baseBench = curatorBenchTracks;
-    if (excludePast) {
-        baseBench = baseBench.filter(t => !t.isUsedInPlaylist);
-    }
-    let filtered = baseBench;
+    let baseBench = excludePast
+        ? curatorBenchTracks.filter(t => !t.isUsedInPlaylist)
+        : curatorBenchTracks;
+
+    let displayList = [];
+    let isTop25View = false;
 
     if (query) {
         const benchMatches = baseBench.filter(t =>
@@ -8314,16 +8494,15 @@ function renderCuratorBenchList() {
             (t.album || '').toLowerCase().includes(query)
         );
 
-        const existingKeys = new Set(curatorSelectedTracks.map(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`));
-        benchMatches.forEach(t => existingKeys.add(`${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`));
-
+        const seenMatchKeys = new Set(benchMatches.map(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`));
         const catalogMatches = [];
         const activeDb = currentSource === 'unified' ? unifiedDb : spotifyDb;
         const { usedByKey, usedByUri } = getUsedTracksFromSavedPlaylists(curatorCurrentCycleInfo.year, curatorCurrentCycleInfo.half);
+
         if (activeDb && activeDb.tracksLookup) {
             for (const t of Object.values(activeDb.tracksLookup)) {
                 const k = `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`;
-                if (existingKeys.has(k)) continue;
+                if (seenMatchKeys.has(k)) continue;
                 if ((t.name || '').toLowerCase().includes(query) ||
                     (t.artist || '').toLowerCase().includes(query) ||
                     (t.album || '').toLowerCase().includes(query)) {
@@ -8347,43 +8526,75 @@ function renderCuratorBenchList() {
             catalogMatches.sort((a, b) => b.plays - a.plays);
         }
 
-        filtered = [...benchMatches, ...catalogMatches];
+        displayList = [...benchMatches, ...catalogMatches];
+    } else if (isUpcoming) {
+        isTop25View = !curatorShowAllCandidates;
+        displayList = curatorShowAllCandidates ? baseBench : baseBench.slice(0, 25);
+    } else {
+        displayList = baseBench.filter(t => !selectedKeys.has(`${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`));
     }
 
-    const benchBadge = document.getElementById('curator-bench-count-badge');
-    if (benchBadge) benchBadge.textContent = filtered.length;
-    if (curatorBenchNum) curatorBenchNum.textContent = filtered.length;
+    const totalEligibleCount = isUpcoming && !query && !curatorShowAllCandidates
+        ? Math.min(25, baseBench.length)
+        : displayList.length;
 
-    if (filtered.length === 0) {
+    const benchBadge = document.getElementById('curator-bench-count-badge');
+    if (benchBadge) benchBadge.textContent = isUpcoming && !query ? `${displayList.length}/${baseBench.length}` : displayList.length;
+    if (curatorBenchNum) curatorBenchNum.textContent = totalEligibleCount;
+
+    if (displayList.length === 0) {
         curatorBenchList.innerHTML = `
             <div class="text-center py-4 text-secondary">
                 <i class="fa-solid fa-magnifying-glass fs-5 mb-1 opacity-50"></i>
-                <div class="small">No se encontraron canciones en la banca o catálogo.</div>
+                <div class="small">${query ? 'No se encontraron canciones en la lista o catálogo.' : 'Aún no hay candidatas elegibles para este periodo.'}</div>
             </div>
         `;
         updateCuratorBulkBar();
         return;
     }
 
+    const cutIndex = Math.min(targetCount, baseBench.length) - 1;
+    const cutPlays = baseBench[cutIndex]?.plays || 0;
+
     let html = '';
-    filtered.slice(0, 100).forEach((t, i) => {
+    const renderItems = query ? displayList.slice(0, 100) : displayList.slice(0, 120);
+
+    renderItems.forEach((t, i) => {
         const trackName = t.name || t.track || t.title || 'Sin título';
         const trackArtist = t.artist || t.artistName || 'Artista desconocido';
         const artKey = `track::${normalizeKey(trackName)}::${normalizeKey(trackArtist)}`;
         const coverImg = artCache[artKey] || FALLBACK_ART_SVG;
         const imgId = `curator-art-bench-${i}`;
         const trackKey = `${normalizeKey(trackName)}:::${normalizeKey(trackArtist)}`;
+        const isInTracklist = selectedKeys.has(trackKey);
         const isChecked = curatorBenchSelectedKeys.has(trackKey);
 
+        const rank = isUpcoming && !query ? (i + 1) : null;
+        const inCut = rank !== null && rank <= targetCount;
+
+        if (rank !== null && i === targetCount) {
+            html += `<div class="curator-cut-divider">Línea de corte (Top ${targetCount}) · En pelea hacia #${targetCount}</div>`;
+        }
+
+        const diff = t.plays - cutPlays;
+        const diffLabel = rank !== null
+            ? (inCut ? (rank === targetCount ? 'En corte' : `+${diff}`) : (diff === 0 ? 'Empate' : `${diff}`))
+            : '';
+
         html += `
-            <div class="curator-track-item">
-                <input type="checkbox"
-                       class="form-check-input curator-bench-checkbox flex-shrink-0"
-                       data-track-key="${trackKey}"
-                       ${isChecked ? 'checked' : ''}
-                       onchange="toggleBenchItemSelect(event, '${encodeURIComponent(trackName)}', '${encodeURIComponent(trackArtist)}')"
-                       style="cursor: pointer; width: 15px; height: 15px; margin: 0;">
-                <img id="${imgId}" src="${coverImg}" loading="lazy" decoding="async" class="rounded flex-shrink-0" style="width: 36px; height: 36px; object-fit: cover;" onerror="safeImgError(this)" alt="Cover">
+            <div class="curator-track-item ${rank !== null ? (inCut ? 'border-opacity-25' : 'opacity-75') : ''}"
+                 ${!isInTracklist ? `draggable="true" ondragstart="onBenchTrackDragStart(event, ${i}, '${encodeURIComponent(trackName)}', '${encodeURIComponent(trackArtist)}')"` : ''}>
+                ${!isInTracklist
+                    ? `<input type="checkbox"
+                              class="form-check-input curator-bench-checkbox flex-shrink-0"
+                              data-track-key="${trackKey}"
+                              ${isChecked ? 'checked' : ''}
+                              onchange="toggleBenchItemSelect(event, '${encodeURIComponent(trackName)}', '${encodeURIComponent(trackArtist)}')"
+                              style="cursor: pointer; width: 15px; height: 15px; margin: 0;">`
+                    : `<span class="text-success d-inline-flex align-items-center justify-content-center flex-shrink-0" style="width: 15px; height: 15px;" title="Ya en Mi Tracklist"><i class="fa-solid fa-check" style="font-size: 0.72rem;"></i></span>`
+                }
+                ${rank !== null ? `<span class="curator-rank-pill ${inCut ? 'in-cut' : 'bubble'}">#${rank}</span>` : ''}
+                <img id="${imgId}" src="${coverImg}" loading="lazy" decoding="async" class="rounded flex-shrink-0" style="width: 34px; height: 34px; object-fit: cover;" onerror="safeImgError(this)" alt="Cover">
                 <div class="curator-track-info">
                     <div class="curator-track-title" title="${trackName}">${trackName}</div>
                     <div class="d-flex align-items-center gap-1 flex-wrap">
@@ -8392,12 +8603,14 @@ function renderCuratorBenchList() {
                     </div>
                 </div>
                 <div class="d-flex align-items-center gap-1.5 flex-shrink-0 ms-auto">
+                    ${diffLabel ? `<span class="text-secondary d-none d-sm-inline" style="font-size: 0.66rem;" title="Diferencia vs puesto de corte #${targetCount}">${diffLabel}</span>` : ''}
                     <span class="curator-badge-plays" title="${t.plays} reproducciones">
                         ${t.plays}
                     </span>
-                    <button type="button" class="btn btn-sm btn-outline-brand rounded-circle p-0 d-flex align-items-center justify-content-center flex-shrink-0" style="width: 26px; height: 26px;" onclick="addCuratorTrackFromBench('${encodeURIComponent(trackName)}', '${encodeURIComponent(trackArtist)}')" title="Añadir a mi tracklist">
-                        <i class="fa-solid fa-plus" style="font-size: 0.72rem;"></i>
-                    </button>
+                    ${isInTracklist
+                        ? '<span class="badge rounded-pill" style="background: rgba(34,197,94,0.16); color: #4ade80; border: 1px solid rgba(34,197,94,0.35); font-size: 0.62rem;">En lista</span>'
+                        : `<button type="button" class="btn btn-sm btn-outline-brand rounded-circle p-0 d-flex align-items-center justify-content-center flex-shrink-0" style="width: 26px; height: 26px;" onclick="addCuratorTrackFromBench('${encodeURIComponent(trackName)}', '${encodeURIComponent(trackArtist)}')" title="Añadir a mi tracklist"><i class="fa-solid fa-plus" style="font-size: 0.72rem;"></i></button>`
+                    }
                 </div>
             </div>
         `;
@@ -8406,6 +8619,16 @@ function renderCuratorBenchList() {
             resolveSpotifyArtwork(trackName, trackArtist, 'track', imgId);
         }
     });
+
+    if (isUpcoming && !query && baseBench.length > 25) {
+        html += `
+            <div class="text-center pt-2 pb-1">
+                <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 text-secondary" style="font-size: 0.72rem;" onclick="toggleCuratorShowAllCandidates()">
+                    ${isTop25View ? `<i class="fa-solid fa-chevron-down me-1"></i> Ver todas las candidatas (+${baseBench.length - 25})` : `<i class="fa-solid fa-chevron-up me-1"></i> Volver al Top 25`}
+                </button>
+            </div>
+        `;
+    }
 
     curatorBenchList.innerHTML = html;
     updateCuratorBulkBar();
@@ -8418,48 +8641,49 @@ window.moveCuratorTrack = function(index, direction) {
     curatorSelectedTracks[index] = curatorSelectedTracks[targetIdx];
     curatorSelectedTracks[targetIdx] = tmp;
     renderCuratorSelectedList();
-    triggerGoogleDriveAutoSync();
+    markCuratorDraftChanged();
 };
 
 window.removeCuratorTrack = function(index) {
     if (index < 0 || index >= curatorSelectedTracks.length) return;
-    const [removed] = curatorSelectedTracks.splice(index, 1);
-    if (removed) {
-        curatorBenchTracks.unshift(removed);
-        curatorBenchTracks.sort((a, b) => b.plays - a.plays);
-    }
+    curatorSelectedTracks.splice(index, 1);
     renderCuratorView();
-    triggerGoogleDriveAutoSync();
+    markCuratorDraftChanged();
 };
 
 window.addCuratorTrackFromBench = function(encName, encArtist) {
     const name = decodeURIComponent(encName);
     const artist = decodeURIComponent(encArtist);
-    const idx = curatorBenchTracks.findIndex(t => t.name === name && t.artist === artist);
-    if (idx !== -1) {
-        const [item] = curatorBenchTracks.splice(idx, 1);
-        curatorSelectedTracks.push(item);
+    const key = `${normalizeKey(name)}:::${normalizeKey(artist)}`;
+    if (curatorSelectedTracks.some(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}` === key)) {
+        return;
+    }
+
+    const foundInBench = curatorBenchTracks.find(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}` === key);
+    if (foundInBench) {
+        curatorSelectedTracks.push({ ...foundInBench });
         renderCuratorView();
-        triggerGoogleDriveAutoSync();
-    } else {
-        const activeDb = currentSource === 'unified' ? unifiedDb : spotifyDb;
-        if (activeDb && activeDb.tracksLookup) {
-            const key = `${normalizeKey(name)}:::${normalizeKey(artist)}`;
-            const t = activeDb.tracksLookup[key];
-            if (t) {
-                curatorSelectedTracks.push({
-                    name: t.name,
-                    artist: t.artist,
-                    album: t.album,
-                    uri: t.uri,
-                    plays: t.plays || 0,
-                    first: t.first,
-                    isPastYear: true,
-                    isSurgeOrPeak: false
-                });
-                renderCuratorView();
-                triggerGoogleDriveAutoSync();
-            }
+        markCuratorDraftChanged();
+        return;
+    }
+
+    const activeDb = currentSource === 'unified' ? unifiedDb : spotifyDb;
+    if (activeDb && activeDb.tracksLookup) {
+        const t = Object.values(activeDb.tracksLookup).find(item => `${normalizeKey(item.name)}:::${normalizeKey(item.artist)}` === key);
+        if (t) {
+            curatorSelectedTracks.push({
+                name: t.name,
+                artist: t.artist,
+                album: t.album,
+                uri: t.uri,
+                plays: t.plays || 0,
+                first: t.first,
+                isUsedInPlaylist: false,
+                isPastYear: false,
+                isSurgeOrPeak: false
+            });
+            renderCuratorView();
+            markCuratorDraftChanged();
         }
     }
 };
@@ -8608,14 +8832,10 @@ async function createCuratorSpotifyPlaylist() {
 
 function clearCuratorSelection() {
     if (curatorSelectedTracks.length === 0) return;
-    if (!confirm('¿Deseas vaciar tu tracklist actual y regresar las canciones a la banca?')) return;
-    for (const t of curatorSelectedTracks) {
-        curatorBenchTracks.push(t);
-    }
-    curatorBenchTracks.sort((a, b) => b.plays - a.plays);
+    if (!confirm('¿Deseas vaciar tu tracklist actual y regresar las canciones a la lista de candidatas?')) return;
     curatorSelectedTracks = [];
     renderCuratorView();
-    triggerGoogleDriveAutoSync();
+    markCuratorDraftChanged();
 }
 
 async function exportCuratorYouTubeMusic() {
@@ -8723,27 +8943,31 @@ async function openGoogleDriveModal() {
 
 async function promptAndSaveCuratorToCloud() {
     if (isCloudSyncing) return;
-    const currentVal = (curatorPlaylistName?.value || localStorage.getItem('curator_playlist_name') || '').trim();
-    let defaultSuggestion = currentVal;
-    if (!defaultSuggestion) {
-        const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
-        const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
-        if (year && half) {
-            defaultSuggestion = `Top ${year} - ${half === '1' ? '1ra Mitad' : '2da Mitad'}`;
-        } else {
-            defaultSuggestion = 'Mi Tracklist';
+    const year = curatorYear?.value || curatorCurrentCycleInfo.year || '';
+    const half = curatorHalf?.value || curatorCurrentCycleInfo.half || '';
+    if (!year || !half) {
+        alert('Selecciona primero un año y un periodo antes de guardar en Molva.');
+        return;
+    }
+    if (!Array.isArray(curatorSelectedTracks) || curatorSelectedTracks.length === 0) {
+        alert('Agrega al menos una canción a Mi Tracklist antes de guardar en Molva.');
+        return;
+    }
+
+    const halfLabel = half === '1' ? '1ra Mitad' : '2da Mitad';
+    let finalName = (curatorPlaylistName?.value || '').trim();
+    if (!finalName) {
+        const enteredName = prompt('Nombre para guardar este tracklist en Molva:', `Top ${year} - ${halfLabel}`);
+        if (enteredName === null) return;
+        finalName = enteredName.trim() || `Top ${year} - ${halfLabel}`;
+        if (curatorPlaylistName) curatorPlaylistName.value = finalName;
+    } else {
+        if (!confirm(`¿Guardar "${finalName}" (${year} · ${halfLabel}, ${curatorSelectedTracks.length} canciones) en Molva?`)) {
+            return;
         }
     }
 
-    const enteredName = prompt('Nombre para guardar este tracklist en la base de datos:', defaultSuggestion);
-    if (enteredName === null) {
-        return; // Cancelado por el usuario
-    }
-
-    const finalName = enteredName.trim() || defaultSuggestion;
-    if (curatorPlaylistName) curatorPlaylistName.value = finalName;
     localStorage.setItem('curator_playlist_name', finalName);
-
     await saveToCloudDatabase(false, finalName);
 }
 
@@ -8883,11 +9107,9 @@ async function loadFromCloudDatabase() {
 }
 
 function triggerGoogleDriveAutoSync() {
-    if (!cloudAutoSync) return;
-    clearTimeout(cloudDebounceTimer);
-    cloudDebounceTimer = setTimeout(() => {
-        saveToCloudDatabase(true);
-    }, 1500);
+    // Ya no sobrescribe automáticamente spotitracker_curator (Molva);
+    // los cambios se gestionan como borrador en spotitracker_profile.
+    markCuratorDraftChanged();
 }
 
 async function ensureOwnerCookieSessionForImport() {
@@ -9837,7 +10059,8 @@ function getProfileState() {
         rerolls: s.rerolls || {},
         lastLevel: s.lastLevel || 0,
         bestStreak: s.bestStreak || 0,
-        streamOverrides: s.streamOverrides || getCustomStreamOverrides()
+        streamOverrides: s.streamOverrides || getCustomStreamOverrides(),
+        curatorDraft: s.curatorDraft || readLocalCuratorDraft() || null
     };
     return profileState;
 }
@@ -9884,8 +10107,9 @@ async function pushProfileToCloud() {
     };
 
     // 1. Push to Supabase
+    let supabaseOk = false;
     try {
-        await fetch(PROFILE_CLOUD_URL, {
+        const res = await fetch(PROFILE_CLOUD_URL, {
             method: 'POST',
             headers: {
                 'apikey': SUPABASE_ANON_KEY,
@@ -9895,6 +10119,7 @@ async function pushProfileToCloud() {
             },
             body: JSON.stringify(payload)
         });
+        supabaseOk = Boolean(res && res.ok);
     } catch (e) {
         console.warn('No se pudo respaldar el perfil en Supabase:', e);
     }
@@ -9908,6 +10133,7 @@ async function pushProfileToCloud() {
         isFirestoreBlocked = true;
         console.warn('Firebase Firestore push warning:', e);
     }
+    return supabaseOk;
 }
 
 async function pullProfileFromCloud() {
@@ -9966,6 +10192,24 @@ async function pullProfileFromCloud() {
         applyCustomOverridesToTidal();
         if (typeof updateStatStrip === 'function') updateStatStrip();
         if (typeof renderCatalogActivityChart === 'function') renderCatalogActivityChart(currentRange, unifiedDb || spotifyDb);
+    }
+
+    if (remote.curatorDraft && typeof remote.curatorDraft === 'object') {
+        const localDraft = local.curatorDraft || readLocalCuratorDraft();
+        const remoteTime = Date.parse(remote.curatorDraft.updatedAt || '') || 0;
+        const localTime = Date.parse(localDraft?.updatedAt || '') || 0;
+        if (!localDraft || remoteTime >= localTime) {
+            local.curatorDraft = remote.curatorDraft;
+            writeLocalCuratorDraft(remote.curatorDraft);
+            if (!curatorDraftDirty && window._curatorInitialized) {
+                const curY = curatorCurrentCycleInfo.year || curatorYear?.value || '';
+                const curH = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+                if (curY && curH && remote.curatorDraft.cycleKey === `${curY}-${curH}`) {
+                    const hadDraft = applySavedDraftForCycle(curY, curH);
+                    loadCuratorCandidates(false, hadDraft);
+                }
+            }
+        }
     }
 
     saveProfileState();
