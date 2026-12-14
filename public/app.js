@@ -8296,20 +8296,25 @@ function renderCuratorUpcomingPanel() {
         const elapsedDays = Math.min(totalDays, Math.max(1, Math.floor((nowMs - cycleWindowStartMs) / 86400000) + 1));
         const remainingDays = Math.max(0, totalDays - elapsedDays);
         const pct = Math.min(100, Math.round((elapsedDays / totalDays) * 100));
-        const checkedTxt = curatorCurrentCycleInfo.checkedPlaylistsCount
-            ? `<span class="text-secondary fw-normal" style="font-size: 0.70rem;">· ${curatorCurrentCycleInfo.checkedPlaylistsCount} playlists Molva</span>`
-            : '';
         progressEl.innerHTML = `
             <i class="fa-regular fa-clock" style="color: #c084fc;"></i>
-            <span>Día <span class="text-white fw-bold">${elapsedDays}</span><span class="text-secondary fw-normal">/${totalDays}</span></span>
-            <span class="badge rounded-pill fw-bold" style="background: rgba(168, 85, 247, 0.28); color: #f3e8ff; border: 1px solid rgba(192, 132, 252, 0.45); font-size: 0.70rem;">${pct}%</span>
-            <span class="text-secondary fw-normal" style="font-size: 0.70rem;">Faltan ${remainingDays}d</span>
-            ${checkedTxt}
+            <span>Día <span class="text-white fw-bold">${elapsedDays}</span> <span class="text-secondary fw-normal">/ ${totalDays}</span></span>
+            <span class="badge rounded-pill fw-bold" style="background: rgba(168, 85, 247, 0.28); color: #f3e8ff; border: 1px solid rgba(192, 132, 252, 0.45); font-size: 0.72rem; padding: 4px 9px;">${pct}%</span>
         `;
         const fillEl = document.getElementById('curator-upcoming-progress-fill');
         if (fillEl) {
             fillEl.style.width = `${pct}%`;
             fillEl.setAttribute('aria-valuenow', String(pct));
+        }
+        const submetaEl = document.getElementById('curator-upcoming-submeta');
+        if (submetaEl) {
+            const molvaText = curatorCurrentCycleInfo.checkedPlaylistsCount
+                ? `${curatorCurrentCycleInfo.checkedPlaylistsCount} playlists Molva filtradas`
+                : 'Sin playlists previas filtradas';
+            submetaEl.innerHTML = `
+                <span>Faltan <strong class="text-white fw-semibold">${remainingDays} días</strong> para cerrar ciclo</span>
+                <span>${molvaText}</span>
+            `;
         }
     }
 
