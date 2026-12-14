@@ -721,9 +721,14 @@
                                 </div>
 
                                 <!-- Progreso y Corte (solo ciclo próximo) -->
-                                <div id="curator-upcoming-meta-bar" class="d-none align-items-center justify-content-between flex-wrap gap-1.5 mb-2 px-2 py-1.5 rounded-2" style="background: rgba(168, 85, 247, 0.08); border: 1px solid rgba(168, 85, 247, 0.22); font-size: 0.70rem;">
-                                    <span id="curator-upcoming-progress" class="text-secondary"></span>
-                                    <span id="curator-upcoming-cut-badge" class="text-warning fw-semibold"></span>
+                                <div id="curator-upcoming-meta-bar" class="d-none flex-column gap-1.5 mb-2.5 p-2.5 rounded-3" style="background: rgba(168, 85, 247, 0.11); border: 1px solid rgba(168, 85, 247, 0.35);">
+                                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-1.5">
+                                        <span id="curator-upcoming-progress" class="d-flex align-items-center flex-wrap gap-1.5 text-white fw-semibold" style="font-size: 0.78rem;"></span>
+                                        <span id="curator-upcoming-cut-badge" class="badge rounded-pill bg-dark border border-warning border-opacity-40 text-warning fw-semibold" style="font-size: 0.70rem;"></span>
+                                    </div>
+                                    <div class="progress" style="height: 6px; background: rgba(255, 255, 255, 0.08); border-radius: 999px; overflow: hidden;">
+                                        <div id="curator-upcoming-progress-fill" class="progress-bar" role="progressbar" style="width: 0%; background: #a855f7; border-radius: 999px; transition: width 0.3s ease;"></div>
+                                    </div>
                                 </div>
 
                                 <!-- Buscador y Selección Múltiple -->
