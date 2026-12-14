@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tunetracker-v133';
+const CACHE_NAME = 'tunetracker-v134';
 const STATIC_ASSETS = [
   '/',
   '/tops',

@@ -51,9 +51,9 @@ const SPOTIFY_OWNER_USER_ID = 'Vrak_23';
 let _lastSpotifySyncAt = 0;
 
 async function syncSpotifyRefreshTokenToBackend(refreshToken, accessTokenVal, expiresIn) {
-    if (!refreshToken) return;
+    if (!refreshToken) return false;
     try {
-        await fetch('/api/spotify-token', {
+        const res = await fetch('/api/spotify-token', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -63,8 +63,10 @@ async function syncSpotifyRefreshTokenToBackend(refreshToken, accessTokenVal, ex
                 expires_in: expiresIn || 3600
             })
         });
+        return res.ok;
     } catch (e) {
         console.warn('No se pudo respaldar refresh_token en backend:', e);
+        return false;
     }
 }
 
@@ -973,6 +975,9 @@ function applyRoleBasedUI() {
     });
 
     updateFeatureAccessBadges();
+    if (isOwner && typeof updateSpotifyDrawerBadge === 'function') {
+        updateSpotifyDrawerBadge();
+    }
     syncAccessRequestsFromCloud(false);
     if (typeof renderPeriodSelectOptions === 'function') {
         renderPeriodSelectOptions(currentRange);
@@ -1782,12 +1787,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     const spotifyCode = callbackUrl.searchParams.get('code');
     if (spotifyCode && localStorage.getItem('code_verifier')) {
         await fetchAccessToken(spotifyCode);
-    } else if (localStorage.getItem('spotify_refresh_token')) {
-        syncSpotifyRefreshTokenToBackend(
-            localStorage.getItem('spotify_refresh_token'),
-            localStorage.getItem('spotify_access_token'),
-            3600
-        );
     }
     const lastFmLoginComplete = callbackUrl.searchParams.get('lastfm_login') === '1';
     const lastFmAuthError = callbackUrl.searchParams.get('lastfm_error');
@@ -3650,15 +3649,46 @@ async function redirectToSpotifyLogin() {
 }
 window.redirectToSpotifyLogin = redirectToSpotifyLogin;
 
-function updateSpotifyDrawerBadge() {
+function setSpotifyDrawerBadgeUI(connected) {
     const badge = document.getElementById('drawer-spotify-status');
     if (!badge) return;
-    if (localStorage.getItem('spotify_refresh_token')) {
+    if (connected) {
         badge.textContent = 'Conectado';
         badge.className = 'badge bg-success bg-opacity-25 text-success border border-success border-opacity-25';
     } else {
         badge.textContent = 'Conectar';
         badge.className = 'badge bg-secondary bg-opacity-25';
+    }
+}
+
+let _spotifyStatusFetchInFlight = null;
+
+function updateSpotifyDrawerBadge(explicitConnected = null) {
+    const badge = document.getElementById('drawer-spotify-status');
+    if (!badge) return;
+    if (typeof explicitConnected === 'boolean') {
+        setSpotifyDrawerBadgeUI(explicitConnected);
+        return;
+    }
+
+    const hasLocalRefresh = Boolean(localStorage.getItem('spotify_refresh_token'));
+    setSpotifyDrawerBadgeUI(hasLocalRefresh);
+
+    if (isAppOwner() && navigator.onLine && !_spotifyStatusFetchInFlight) {
+        _spotifyStatusFetchInFlight = fetch('/api/spotify-status', { cache: 'no-store' })
+            .then(res => (res.ok ? res.json() : null))
+            .then(data => {
+                if (!data || typeof data.connected !== 'boolean') return;
+                setSpotifyDrawerBadgeUI(data.connected);
+                if (data.connected) {
+                    // El backend gestiona la rotación PKCE como única fuente de verdad
+                    localStorage.removeItem('spotify_refresh_token');
+                }
+            })
+            .catch(() => {})
+            .finally(() => {
+                _spotifyStatusFetchInFlight = null;
+            });
     }
 }
 
@@ -3682,16 +3712,27 @@ async function fetchAccessToken(code) {
         if (data.access_token) {
             accessToken = data.access_token;
             localStorage.setItem('spotify_access_token', accessToken);
-            if (data.refresh_token) {
-                localStorage.setItem('spotify_refresh_token', data.refresh_token);
-                await syncSpotifyRefreshTokenToBackend(data.refresh_token, data.access_token, data.expires_in);
-                await triggerSpotifySync(true);
-            }
             const expiresAt = Date.now() + ((data.expires_in || 3600) * 1000);
             localStorage.setItem('spotify_token_expires_at', String(expiresAt));
+            if (data.refresh_token) {
+                const authAcc = getCurrentAuthUser();
+                const ownerLikely = Boolean(
+                    isAppOwner() ||
+                    authAcc?.isOwner === true ||
+                    String(authAcc?.username || '').toLowerCase() === 'vrak' ||
+                    String(authAcc?.username || '').toLowerCase() === 'vrak_23'
+                );
+                const synced = await syncSpotifyRefreshTokenToBackend(data.refresh_token, data.access_token, data.expires_in);
+                if (synced && ownerLikely) {
+                    localStorage.removeItem('spotify_refresh_token');
+                } else {
+                    localStorage.setItem('spotify_refresh_token', data.refresh_token);
+                }
+                await triggerSpotifySync(true);
+            }
             localStorage.removeItem('spoti_logged_out');
             window.history.replaceState({}, document.title, window.location.origin + '/');
-            updateSpotifyDrawerBadge();
+            updateSpotifyDrawerBadge(true);
             return true;
         } else {
             console.warn('Spotify auth token warning:', data);
@@ -3708,10 +3749,7 @@ async function fetchAccessToken(code) {
 let isRefreshingToken = false;
 let refreshPromise = null;
 
-async function refreshAccessToken() {
-    const refreshToken = localStorage.getItem('spotify_refresh_token');
-    if (!refreshToken) return null;
-
+async function refreshAccessToken(force = false) {
     if (isRefreshingToken && refreshPromise) {
         return refreshPromise;
     }
@@ -3719,6 +3757,40 @@ async function refreshAccessToken() {
     isRefreshingToken = true;
     refreshPromise = (async () => {
         try {
+            // Para el dueño, el backend es la única fuente de verdad de la rotación PKCE
+            if (isAppOwner()) {
+                try {
+                    const backendRes = await fetch(`/api/spotify-token${force ? '?force=1' : ''}`, { cache: 'no-store' });
+                    if (backendRes.ok) {
+                        const backendData = await backendRes.json();
+                        if (backendData?.ok && backendData.access_token) {
+                            accessToken = backendData.access_token;
+                            localStorage.setItem('spotify_access_token', accessToken);
+                            const expiresMs = backendData.expires_at ? Date.parse(backendData.expires_at) : (Date.now() + 3600000);
+                            if (Number.isFinite(expiresMs)) {
+                                localStorage.setItem('spotify_token_expires_at', String(expiresMs));
+                            }
+                            localStorage.removeItem('spotify_refresh_token');
+                            updateSpotifyDrawerBadge(true);
+                            return accessToken;
+                        }
+                        if (backendData?.connected === false) {
+                            localStorage.removeItem('spotify_access_token');
+                            localStorage.removeItem('spotify_refresh_token');
+                            localStorage.removeItem('spotify_token_expires_at');
+                            accessToken = null;
+                            updateSpotifyDrawerBadge(false);
+                            return null;
+                        }
+                    }
+                } catch (err) {
+                    console.warn('No se pudo obtener token de Spotify desde backend:', err);
+                }
+            }
+
+            const refreshToken = localStorage.getItem('spotify_refresh_token');
+            if (!refreshToken) return null;
+
             const params = new URLSearchParams({
                 grant_type: 'refresh_token',
                 refresh_token: refreshToken,
@@ -3735,14 +3807,18 @@ async function refreshAccessToken() {
             if (data.access_token) {
                 accessToken = data.access_token;
                 localStorage.setItem('spotify_access_token', accessToken);
-                if (data.refresh_token) {
-                    localStorage.setItem('spotify_refresh_token', data.refresh_token);
-                    if (isAppOwner()) {
-                        syncSpotifyRefreshTokenToBackend(data.refresh_token, data.access_token, data.expires_in);
-                    }
-                }
                 const expiresAt = Date.now() + ((data.expires_in || 3600) * 1000);
                 localStorage.setItem('spotify_token_expires_at', String(expiresAt));
+                if (data.refresh_token) {
+                    if (isAppOwner()) {
+                        const synced = await syncSpotifyRefreshTokenToBackend(data.refresh_token, data.access_token, data.expires_in);
+                        if (synced) localStorage.removeItem('spotify_refresh_token');
+                        else localStorage.setItem('spotify_refresh_token', data.refresh_token);
+                    } else {
+                        localStorage.setItem('spotify_refresh_token', data.refresh_token);
+                    }
+                }
+                updateSpotifyDrawerBadge(true);
                 return accessToken;
             } else {
                 console.warn('No se pudo refrescar el token de Spotify:', data);
@@ -3751,6 +3827,7 @@ async function refreshAccessToken() {
                     localStorage.removeItem('spotify_refresh_token');
                     localStorage.removeItem('spotify_token_expires_at');
                     accessToken = null;
+                    updateSpotifyDrawerBadge(false);
                 }
                 return null;
             }
@@ -3772,10 +3849,11 @@ async function getValidAccessToken() {
     }
     const expiresAt = parseInt(localStorage.getItem('spotify_token_expires_at') || '0', 10);
     const refreshToken = localStorage.getItem('spotify_refresh_token');
+    const needsRefresh = !accessToken || !expiresAt || Date.now() > expiresAt - 90000;
 
-    // Si ya expiró o expira en menos de 90 segundos y tenemos refresh_token
-    if ((!accessToken || (expiresAt && Date.now() > expiresAt - 90000)) && refreshToken) {
-        const refreshedToken = await refreshAccessToken();
+    // Si ya expiró o expira en menos de 90 segundos, refrescar desde backend (dueño) o refresh_token local
+    if (needsRefresh && (isAppOwner() || refreshToken)) {
+        const refreshedToken = await refreshAccessToken(false);
         if (refreshedToken) return refreshedToken;
     }
     return accessToken;
@@ -3795,7 +3873,7 @@ async function spotifyFetch(endpoint, options = {}) {
         });
 
         if (res.status === 401) {
-            const newToken = await refreshAccessToken();
+            const newToken = await refreshAccessToken(true);
             if (newToken) {
                 res = await fetch(`https://api.spotify.com/v1/${endpoint}`, {
                     ...options,
@@ -3842,7 +3920,7 @@ async function createSpotifyPlaylistWithDetails(payload) {
 
     let res = await requestCreate(token);
     if (res.status === 401) {
-        const newToken = await refreshAccessToken();
+        const newToken = await refreshAccessToken(true);
         if (newToken) {
             res = await requestCreate(newToken);
         } else {
@@ -5701,7 +5779,8 @@ async function showItemStats(type, name, artist, isBack = false) {
 // ACCIÓN: GUARDAR PLAYLIST EN SPOTIFY (OPCIONAL)
 // ----------------------------------------------------
 async function handleSavePlaylist() {
-    if (!accessToken) {
+    const activeToken = await getValidAccessToken();
+    if (!activeToken) {
         if (confirm('Para guardar una playlist en tu Spotify necesitas iniciar sesión con tu cuenta de Spotify.\n\n¿Deseas iniciar sesión ahora?')) {
             redirectToSpotifyLogin();
         }
@@ -8411,7 +8490,8 @@ async function copyCuratorPlaylistText() {
 }
 
 async function createCuratorSpotifyPlaylist() {
-    if (!accessToken) {
+    const activeToken = await getValidAccessToken();
+    if (!activeToken) {
         if (confirm('Para guardar la playlist directamente en tu cuenta de Spotify necesitas iniciar sesión con Spotify.\n\n¿Deseas iniciar sesión ahora?')) {
             redirectToSpotifyLogin();
         }

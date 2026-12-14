@@ -182,7 +182,14 @@ app.get('/api/lastfm/callback', async (req, res) => {
         }
 
         const sessionCookie = makeCookie(req, LASTFM_SESSION_COOKIE, signLastFmSession(username.trim()), LASTFM_SESSION_MAX_AGE);
-        clearLastFmStateCookie(req, res, [sessionCookie]);
+        const extraCookies = [sessionCookie];
+        if (username.trim().toLowerCase() === LASTFM_OWNER_USER) {
+            const ownerToken = signOwnerSession(username.trim());
+            if (ownerToken) {
+                extraCookies.push(makeCookie(req, OWNER_COOKIE_NAME, ownerToken, LASTFM_SESSION_MAX_AGE, '/api'));
+            }
+        }
+        clearLastFmStateCookie(req, res, extraCookies);
         res.redirect(303, '/?lastfm_login=1');
     } catch (error) {
         console.error('Error verificando autenticación de Last.fm:', error.message);
@@ -374,10 +381,13 @@ async function supabaseAdminFetch(path, options = {}) {
 
 const ownerTokenRefreshLocks = new Map();
 
-async function getOwnerSpotifyAccessToken(userId = OWNER_USER_ID, forceRefresh = false) {
-    const lockKey = `${userId}:${forceRefresh ? 'force' : 'normal'}`;
+async function getOwnerSpotifyAccessToken(userId = OWNER_USER_ID, forceRefresh = false, failedToken = null) {
+    const lockKey = userId;
     if (ownerTokenRefreshLocks.has(lockKey)) {
-        return ownerTokenRefreshLocks.get(lockKey);
+        const activeToken = await ownerTokenRefreshLocks.get(lockKey);
+        if (!forceRefresh || !failedToken || activeToken !== failedToken) {
+            return activeToken;
+        }
     }
 
     const promise = (async () => {
@@ -387,11 +397,10 @@ async function getOwnerSpotifyAccessToken(userId = OWNER_USER_ID, forceRefresh =
             throw new Error('No hay refresh_token de Spotify guardado para el dueño.');
         }
 
-        if (!forceRefresh && tokenRow.access_token && tokenRow.expires_at) {
-            const expiresMs = new Date(tokenRow.expires_at).getTime();
-            if (expiresMs - Date.now() > 60000) {
-                return tokenRow.access_token;
-            }
+        const expiresMs = tokenRow.expires_at ? new Date(tokenRow.expires_at).getTime() : 0;
+        const isNotExpired = Boolean(tokenRow.access_token && expiresMs - Date.now() > 60000);
+        if (isNotExpired && (!forceRefresh || (failedToken && tokenRow.access_token !== failedToken))) {
+            return tokenRow.access_token;
         }
 
         const clientId = process.env.SPOTIFY_CLIENT_ID || '78c1217f07404df7b95cceb3e7cc6657';
@@ -409,6 +418,34 @@ async function getOwnerSpotifyAccessToken(userId = OWNER_USER_ID, forceRefresh =
 
         if (!tokenRes.ok) {
             const errText = await tokenRes.text();
+            if (tokenRes.status === 400 && errText.includes('invalid_grant')) {
+                // Comprobar si otra instancia serverless ya rotó el refresh_token en paralelo
+                try {
+                    const latestRows = await supabaseAdminFetch(`spotitracker_tokens?user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+                    const latestRow = Array.isArray(latestRows) ? latestRows[0] : null;
+                    if (
+                        latestRow &&
+                        latestRow.refresh_token &&
+                        latestRow.refresh_token !== tokenRow.refresh_token &&
+                        latestRow.access_token
+                    ) {
+                        return latestRow.access_token;
+                    }
+                    // Si el refresh_token en Supabase sigue siendo el mismo que dio invalid_grant, limpiarlo para reflejar desconexión
+                    await supabaseAdminFetch(
+                        `spotitracker_tokens?user_id=eq.${encodeURIComponent(userId)}&refresh_token=eq.${encodeURIComponent(tokenRow.refresh_token)}`,
+                        {
+                            method: 'PATCH',
+                            body: JSON.stringify({
+                                access_token: null,
+                                refresh_token: null,
+                                expires_at: null,
+                                updated_at: new Date().toISOString()
+                            })
+                        }
+                    );
+                } catch (_) {}
+            }
             throw new Error(`Error renovando token de Spotify (${tokenRes.status}): ${errText}`);
         }
 
@@ -442,13 +479,63 @@ async function spotifyOwnerFetch(url, userId = OWNER_USER_ID) {
         headers: { Authorization: `Bearer ${accessToken}` }
     });
     if (res.status === 401) {
-        accessToken = await getOwnerSpotifyAccessToken(userId, true);
+        accessToken = await getOwnerSpotifyAccessToken(userId, true, accessToken);
         res = await fetch(url, {
             headers: { Authorization: `Bearer ${accessToken}` }
         });
     }
     return res;
 }
+
+// Estado de conexión de Spotify en backend (sin exponer tokens)
+app.get('/api/spotify-status', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+        const rows = await supabaseAdminFetch(
+            `spotitracker_tokens?user_id=eq.${encodeURIComponent(OWNER_USER_ID)}&select=refresh_token,expires_at,updated_at&limit=1`
+        );
+        const tokenRow = Array.isArray(rows) ? rows[0] : null;
+        return res.json({
+            connected: Boolean(tokenRow && tokenRow.refresh_token),
+            expires_at: tokenRow?.expires_at || null,
+            updated_at: tokenRow?.updated_at || null
+        });
+    } catch (err) {
+        return res.status(500).json({ connected: false, error: err.message });
+    }
+});
+
+// Obtener access_token vigente del dueño desde el backend (única fuente de verdad para PKCE rotativo)
+app.get('/api/spotify-token', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = readOwnerSession(req);
+    if (!session || !session.isOwner) {
+        return res.status(401).json({ ok: false, error: 'Sesión de administrador requerida.' });
+    }
+
+    try {
+        const forceRefresh = req.query.force === '1';
+        const accessToken = await getOwnerSpotifyAccessToken(OWNER_USER_ID, forceRefresh);
+        const rows = await supabaseAdminFetch(
+            `spotitracker_tokens?user_id=eq.${encodeURIComponent(OWNER_USER_ID)}&select=expires_at&limit=1`
+        );
+        const tokenRow = Array.isArray(rows) ? rows[0] : null;
+        return res.json({
+            ok: true,
+            connected: true,
+            access_token: accessToken,
+            expires_at: tokenRow?.expires_at || null
+        });
+    } catch (err) {
+        return res.json({
+            ok: false,
+            connected: false,
+            access_token: null,
+            error: err.message
+        });
+    }
+});
 
 // Guardar refresh_token de Spotify del dueño desde el frontend (OAuth PKCE)
 app.post('/api/spotify-token', async (req, res) => {

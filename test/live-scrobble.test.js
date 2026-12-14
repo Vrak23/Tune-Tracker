@@ -847,3 +847,104 @@ test('API automatically force-refreshes cached access_token if Spotify rejects i
         assert.equal(refreshCalls, 1);
     });
 });
+
+test('API /api/spotify-status and /api/spotify-token protect owner tokens and handle PKCE race/revocation', async () => {
+    const crypto = require('node:crypto');
+    await withMockedServer(async ({ baseUrl, setFetch, originalFetch }) => {
+        const secret = process.env.LASTFM_SHARED_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.OWNER_SESSION_SECRET;
+        const payload = Buffer.from(JSON.stringify({
+            username: 'Vrak_23',
+            isOwner: true,
+            expiresAt: Date.now() + 60000
+        })).toString('base64url');
+        const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+        const ownerCookie = `tunetracker_owner_session=${encodeURIComponent(`${payload}.${sig}`)}`;
+
+        let tokenRow = {
+            user_id: 'Vrak_23',
+            refresh_token: 'rt_1',
+            access_token: 'expired_at',
+            expires_at: new Date(Date.now() - 60000).toISOString()
+        };
+        let simulatePeerRotationOnInvalidGrant = true;
+
+        setFetch(async (url, opts = {}) => {
+            const urlStr = String(url);
+            if (urlStr.startsWith(baseUrl)) return originalFetch(url, opts);
+
+            if (urlStr === 'https://accounts.spotify.com/api/token') {
+                if (simulatePeerRotationOnInvalidGrant) {
+                    // Simulate another serverless instance having just rotated rt_1 -> rt_2 in Supabase
+                    tokenRow = {
+                        user_id: 'Vrak_23',
+                        refresh_token: 'rt_2',
+                        access_token: 'peer_fresh_at',
+                        expires_at: new Date(Date.now() + 3600000).toISOString()
+                    };
+                    return new Response(JSON.stringify({ error: 'invalid_grant', error_description: 'Refresh token revoked' }), {
+                        status: 400,
+                        headers: { 'Content-Type': 'application/json' }
+                    });
+                }
+                return new Response(JSON.stringify({ error: 'invalid_grant', error_description: 'Refresh token revoked' }), {
+                    status: 400,
+                    headers: { 'Content-Type': 'application/json' }
+                });
+            }
+
+            if (urlStr.startsWith('https://mock.supabase.co/rest/v1/spotitracker_tokens')) {
+                if ((opts.method || 'GET').toUpperCase() === 'PATCH') {
+                    const patch = JSON.parse(opts.body);
+                    tokenRow = { ...tokenRow, ...patch };
+                    return new Response(null, { status: 204 });
+                }
+                return new Response(JSON.stringify(tokenRow ? [tokenRow] : []), {
+                    status: 200,
+                    headers: { 'Content-Type': 'application/json' }
+                });
+            }
+
+            throw new Error(`Unexpected fetch: ${urlStr}`);
+        });
+
+        // 1. Unauthenticated /api/spotify-token must return 401
+        const unauthRes = await originalFetch(`${baseUrl}/api/spotify-token`);
+        assert.equal(unauthRes.status, 401);
+
+        // 2. /api/spotify-status exposes only boolean connection state, no tokens
+        const statusRes = await originalFetch(`${baseUrl}/api/spotify-status`);
+        assert.equal(statusRes.status, 200);
+        const statusJson = await statusRes.json();
+        assert.equal(statusJson.connected, true);
+        assert.equal(statusJson.refresh_token, undefined);
+        assert.equal(statusJson.access_token, undefined);
+
+        // 3. Peer rotation recovery on invalid_grant: returns peer_fresh_at without clearing rt_2
+        const tokRes = await originalFetch(`${baseUrl}/api/spotify-token`, {
+            headers: { cookie: ownerCookie }
+        });
+        assert.equal(tokRes.status, 200);
+        const tokJson = await tokRes.json();
+        assert.equal(tokJson.ok, true);
+        assert.equal(tokJson.connected, true);
+        assert.equal(tokJson.access_token, 'peer_fresh_at');
+        assert.equal(tokJson.refresh_token, undefined);
+        assert.equal(tokenRow.refresh_token, 'rt_2');
+
+        // 4. Genuine revocation (no peer rotation) clears dead refresh_token & reports connected: false
+        simulatePeerRotationOnInvalidGrant = false;
+        tokenRow.expires_at = new Date(Date.now() - 60000).toISOString();
+        const revokedRes = await originalFetch(`${baseUrl}/api/spotify-token`, {
+            headers: { cookie: ownerCookie }
+        });
+        assert.equal(revokedRes.status, 200);
+        const revokedJson = await revokedRes.json();
+        assert.equal(revokedJson.ok, false);
+        assert.equal(revokedJson.connected, false);
+        assert.equal(tokenRow.refresh_token, null);
+
+        const statusAfter = await originalFetch(`${baseUrl}/api/spotify-status`);
+        const statusAfterJson = await statusAfter.json();
+        assert.equal(statusAfterJson.connected, false);
+    });
+});
