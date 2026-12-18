@@ -27,8 +27,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Tune Tracker">
     <link rel="manifest" href="/manifest.json">
-    <link rel="icon" type="image/svg+xml" href="/logo.svg">
-    <link rel="apple-touch-icon" href="/logo.svg">
+    <link rel="icon" type="image/png" href="/favicon.png">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
     <!-- Bootstrap 5 CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
@@ -42,39 +42,35 @@
     <!-- Header / Navbar -->
     <nav class="navbar border-bottom border-secondary border-opacity-10 py-2 sticky-top" style="background-color: rgba(0, 0, 0, 0.94) !important; border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;">
         <div class="app-container d-flex align-items-center justify-content-between gap-3">
-            <a class="navbar-brand d-flex align-items-center gap-2 fw-bold text-white text-decoration-none flex-shrink-0" href="javascript:void(0)" onclick="handleSecretLogoTap(event)">
-                <img src="/logo.svg" alt="Tune Tracker Logo">
-                <span class="fs-6 tracking-wide">Tune<span style="color: var(--brand-primary);">Tracker</span></span>
+            <a class="navbar-brand d-flex align-items-center text-decoration-none flex-shrink-0 py-0" href="javascript:void(0)" onclick="handleSecretLogoTap(event)" aria-label="TuneTracker">
+                <img src="/brand-lockup.png" alt="TuneTracker" class="navbar-brand-lockup" width="952" height="176">
             </a>
 
             <!-- Navegación por Pestañas Principales en Navbar (Desktop >= 768px) -->
             <div id="desktop-nav-tabs" class="desktop-nav-tabs d-none">
                 <button class="desktop-nav-btn active" data-tab="home" type="button">
-                    <i class="fa-solid fa-house"></i>
                     <span>Inicio</span>
                 </button>
                 <button class="desktop-nav-btn" data-tab="catalog" type="button">
-                    <i class="fa-solid fa-chart-simple"></i>
                     <span>Tops & Catálogo</span>
                 </button>
                 <button class="desktop-nav-btn" data-tab="hub" type="button">
-                    <i class="fa-solid fa-chart-pie text-primary"></i>
                     <span>Análisis & Historial</span>
                 </button>
                 <button class="desktop-nav-btn owner-only-element d-none" data-tab="curator" id="desktop-tab-curator" type="button">
-                    <i class="fa-solid fa-wand-magic-sparkles text-info"></i>
                     <span>Playlists Semestrales</span>
                 </button>
                 <button class="desktop-nav-btn" data-tab="profile" type="button">
-                    <i class="fa-solid fa-user-astronaut text-warning"></i>
-                    <span>Mi Progreso</span>
+                    <span>Perfil</span>
                 </button>
             </div>
 
             <!-- Right Navbar Controls (Avatar + Burger Menu Button) -->
             <div id="nav-actions" class="d-none d-flex align-items-center gap-2 flex-shrink-0">
-                <button id="btn-open-progress-nav" class="btn btn-sm rounded-pill px-2.5 py-1 fw-semibold d-none align-items-center gap-1 text-white border-0" style="font-size: 0.76rem; background: rgba(168,85,247,0.14); border: 1px solid rgba(168,85,247,0.4) !important;" title="Mi progreso y racha diaria"></button>
-                <img id="user-img" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44' width='44' height='44'%3E%3Crect width='44' height='44' fill='%2318181c' rx='22'/%3E%3Ccircle cx='22' cy='16' r='6' fill='%23a855f7'/%3E%3Cpath d='M10 34c0-5 5.5-8 12-8s12 3 12 8z' fill='%23a855f7'/%3E%3C/svg%3e" alt="Avatar" class="img-avatar rounded-circle border" style="width: 32px; height: 32px; object-fit: cover; border-color: var(--brand-primary) !important;" onerror="safeAvatarError(this)">
+                <button id="btn-open-progress-nav" class="btn btn-sm rounded-pill px-2.5 py-1 fw-semibold d-none align-items-center gap-1 text-white border-0" style="font-size: 0.76rem; background: rgba(168,85,247,0.14); border: 1px solid rgba(168,85,247,0.4) !important;" title="Perfil, progreso y racha diaria"></button>
+                <button type="button" id="btn-nav-profile-avatar" class="btn p-0 border-0 bg-transparent rounded-circle flex-shrink-0" onclick="switchAppView('profile')" aria-label="Abrir mi perfil" title="Ver mi perfil">
+                    <img id="user-img" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44' width='44' height='44'%3E%3Crect width='44' height='44' fill='%2318181c' rx='22'/%3E%3Ccircle cx='22' cy='16' r='6' fill='%23a855f7'/%3E%3Cpath d='M10 34c0-5 5.5-8 12-8s12 3 12 8z' fill='%23a855f7'/%3E%3C/svg%3e" alt="Foto de perfil" class="img-avatar rounded-circle border" style="width: 32px; height: 32px; object-fit: cover; border-color: var(--brand-primary) !important;" onerror="safeAvatarError(this)">
+                </button>
                 <button id="nav-burger-btn" class="btn btn-outline-brand rounded-pill px-2.5 py-1 d-inline-flex align-items-center justify-content-center" type="button" data-bs-toggle="offcanvas" data-bs-target="#burgerMenu" aria-controls="burgerMenu" title="Abrir Menú de Opciones" aria-label="Abrir Menú">
                     <i class="fa-solid fa-bars fs-6"></i>
                 </button>
@@ -88,7 +84,7 @@
         <!-- Initial Auth Check Loading Screen -->
         <div id="auth-loading-view" class="text-center py-5 my-auto">
             <div class="mb-4">
-                <img src="/logo.svg" alt="Tune Tracker Logo" style="width: 88px; height: 88px; filter: drop-shadow(0 0 22px var(--brand-glow));" class="rounded-4">
+                <img src="/logo.png" alt="Tune Tracker Logo" style="width: 88px; height: 88px; filter: drop-shadow(0 0 22px var(--brand-glow)); object-fit: contain;" class="rounded-4">
             </div>
             <div class="d-flex flex-column align-items-center gap-2">
                 <div class="spinner-border text-primary" style="width: 2rem; height: 2rem;" role="status"></div>
@@ -105,7 +101,7 @@
                 <!-- Brand Header -->
                 <div class="text-center mb-3">
                     <div class="brand-mark d-inline-flex p-2 rounded-3 mb-2" style="background: rgba(168, 85, 247, 0.10); border: 1px solid rgba(168, 85, 247, 0.25);">
-                        <img src="/logo.svg" alt="Tune Tracker Logo" style="cursor: pointer; transition: transform 0.2s ease;" class="rounded-2" onclick="handleSecretLogoTap(event)">
+                        <img src="/logo.png" alt="Tune Tracker Logo" style="cursor: pointer; transition: transform 0.2s ease; object-fit: contain;" class="rounded-2" onclick="handleSecretLogoTap(event)">
                     </div>
                     <h2 class="fw-bold text-white mb-0" style="font-size: 1.4rem; letter-spacing: -0.02em;">Tu música, <span style="color: #cbd5e1;">a tu manera.</span></h2>
                 </div>
@@ -247,7 +243,7 @@
                                 <i class="fa-solid fa-crown"></i> #1 EN ROTACIÓN
                             </span>
                             <button class="btn btn-sm btn-link text-info p-0 text-decoration-none fw-semibold" style="font-size: 0.76rem;" onclick="navigateToCatalog('tracks', 'current-month')">
-                                Catálogo Pro <i class="fa-solid fa-chevron-right ms-1" style="font-size: 0.65rem;"></i>
+                                Catálogo Pro
                             </button>
                         </div>
                         <div id="home-spotlight-content" class="d-flex align-items-center gap-3 my-auto py-1">
@@ -279,12 +275,12 @@
                         </div>
                         <div class="d-flex flex-column gap-2 pt-2 border-top border-secondary border-opacity-15">
                             <div class="d-flex align-items-center justify-content-between" style="font-size: 0.75rem;">
-                                <span class="text-secondary"><i class="fa-solid fa-bolt text-warning me-1.5"></i>Reto y Nivel XP</span>
-                                <a href="javascript:void(0)" class="text-white fw-semibold text-decoration-none" onclick="switchAppView('profile')">Ver Mi Progreso →</a>
+                                <span class="text-secondary"><i class="fa-solid fa-bolt text-warning me-1.5"></i>Perfil, reto y nivel XP</span>
+                                <a href="javascript:void(0)" class="text-white fw-semibold text-decoration-none" onclick="switchAppView('profile')">Ver Perfil</a>
                             </div>
                             <div class="d-flex align-items-center justify-content-between" style="font-size: 0.75rem;">
                                 <span class="text-secondary"><i class="fa-solid fa-clock-rotate-left text-info me-1.5"></i>Este mes en la historia</span>
-                                <a href="javascript:void(0)" class="text-info fw-semibold text-decoration-none" onclick="openCapsuleModal()">Abrir Cápsula →</a>
+                                <a href="javascript:void(0)" class="text-info fw-semibold text-decoration-none" onclick="openCapsuleModal()">Abrir Cápsula</a>
                             </div>
                         </div>
                     </div>
@@ -296,7 +292,7 @@
                                 <i class="fa-solid fa-fire"></i> TOP 5 ARTISTAS EN ROTACIÓN
                             </span>
                             <button class="btn btn-sm btn-link text-info p-0 text-decoration-none fw-semibold" style="font-size: 0.74rem;" onclick="navigateToCatalog('artists', 'current-month')">
-                                Ver Top 50 →
+                                Ver Top 50
                             </button>
                         </div>
                         <div id="home-top-mini-list" class="d-flex flex-column gap-1.5">
@@ -343,7 +339,7 @@
                                 <i class="fa-solid fa-music"></i> TOP 5 CANCIONES EN ROTACIÓN
                             </span>
                             <button class="btn btn-sm btn-link text-info p-0 text-decoration-none fw-semibold" style="font-size: 0.74rem;" onclick="navigateToCatalog('tracks', 'current-month')">
-                                Ver Top 50 →
+                                Ver Top 50
                             </button>
                         </div>
                         <div id="home-top-tracks-mini-list" class="d-flex flex-column gap-1.5">
@@ -508,7 +504,6 @@
                                 <div class="lastfm-date-selector-wrapper">
                                     <button type="button" class="lastfm-date-picker-btn" id="lastfm-date-picker-btn" aria-expanded="false" aria-controls="lastfm-date-dropdown-menu" onclick="toggleLastFmDateMenu()">
                                         <span id="lastfm-date-btn-label">Todo el tiempo</span>
-                                        <i class="fa-solid fa-chevron-down small text-secondary"></i>
                                     </button>
 
                                     <!-- Date Dropdown Popover Menu -->
@@ -636,7 +631,7 @@
                                 <i class="fa-solid fa-cloud-arrow-up me-1"></i> Guardar en Molva
                             </button>
                             <button class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 text-white" style="font-size: 0.74rem;" onclick="switchAppView('home')">
-                                <i class="fa-solid fa-arrow-left me-1"></i> Inicio
+                                Inicio
                             </button>
                         </div>
                     </div>
@@ -826,38 +821,108 @@
             </div>
 
             <!-- ============================================== -->
-            <!-- VISTA 5: MI PROGRESO / PERFIL (APARTADO NATIVO) -->
+            <!-- VISTA 5: PERFIL & PROGRESO (APARTADO NATIVO)   -->
             <!-- ============================================== -->
             <div id="section-profile" class="dashboard-section d-none">
-                <div class="home-card p-3 p-md-4 mb-3">
-                    <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom border-secondary border-opacity-10">
-                        <div class="d-flex align-items-center gap-2.5">
-                            <div class="rounded-3 p-2 d-flex align-items-center justify-content-center" style="background: rgba(239,68,68,0.15); color: #f87171;">
-                                <i class="fa-solid fa-fire fs-4"></i>
-                            </div>
-                            <div>
-                                <h5 class="fw-bold mb-0 text-white" style="font-size: 1.05rem;">Mi Progreso & Hitos</h5>
-                                <small class="text-secondary d-block" style="font-size: 0.74rem;">Nivel XP, racha diaria, medallas y reto musical del día</small>
+                <section id="profile-identity-card" class="profile-hero-card mb-3" aria-label="Información del perfil">
+                    <div class="profile-hero-top">
+                        <div class="profile-avatar-block">
+                            <div class="profile-avatar-wrap">
+                                <img id="profile-hero-avatar" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44' width='44' height='44'%3E%3Crect width='44' height='44' fill='%2318181c' rx='22'/%3E%3Ccircle cx='22' cy='16' r='6' fill='%23a855f7'/%3E%3Cpath d='M10 34c0-5 5.5-8 12-8s12 3 12 8z' fill='%23a855f7'/%3E%3C/svg%3e" alt="Foto de perfil" class="profile-hero-avatar" onerror="safeAvatarError(this)">
+                                <button type="button" id="btn-profile-avatar-edit" class="profile-avatar-edit-btn" aria-label="Cambiar foto de perfil" title="Cambiar foto de perfil">
+                                    <i class="fa-solid fa-camera" aria-hidden="true"></i>
+                                </button>
+                                <input type="file" id="profile-avatar-file-input" class="visually-hidden" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Seleccionar nueva foto de perfil">
                             </div>
                         </div>
-                        <button class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 text-white" style="font-size: 0.74rem;" onclick="switchAppView('home')">
-                            <i class="fa-solid fa-arrow-left me-1"></i> Volver al Inicio
-                        </button>
+
+                        <div class="profile-identity-main">
+                            <div id="profile-name-display-row">
+                                <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                                    <h1 id="profile-hero-name" class="profile-hero-name mb-0">Usuario</h1>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 text-white" style="font-size: 0.74rem;" onclick="switchAppView('home')">
+                                        Volver al Inicio
+                                    </button>
+                                </div>
+                                <div class="d-flex align-items-center flex-wrap gap-2 mt-1.5">
+                                    <span id="profile-hero-handle" class="profile-hero-handle">@usuario</span>
+                                    <div id="profile-hero-badges" class="d-flex align-items-center flex-wrap gap-1.5"></div>
+                                </div>
+                                <div class="d-flex align-items-center flex-wrap gap-2 mt-3">
+                                    <button type="button" id="btn-profile-edit-name" class="btn btn-sm btn-outline-brand rounded-pill px-3 py-1.5 d-inline-flex align-items-center gap-2 text-white">
+                                        <i class="fa-solid fa-pen" aria-hidden="true"></i>
+                                        <span>Editar nombre</span>
+                                    </button>
+                                    <button type="button" id="btn-profile-avatar-trigger" class="btn btn-sm btn-outline-brand rounded-pill px-3 py-1.5 d-inline-flex align-items-center gap-2 text-white">
+                                        <i class="fa-solid fa-camera" aria-hidden="true"></i>
+                                        <span>Cambiar foto</span>
+                                    </button>
+                                    <button type="button" id="btn-profile-avatar-remove" class="btn btn-sm btn-outline-danger rounded-pill px-3 py-1.5 d-none align-items-center gap-2">
+                                        <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
+                                        <span>Quitar foto</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <form id="profile-name-edit-form" class="profile-name-edit-form d-none" novalidate>
+                                <label for="profile-display-name-input" class="form-label text-secondary mb-1 fw-semibold" style="font-size: 0.76rem;">Nombre del perfil</label>
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <input id="profile-display-name-input" name="displayName" type="text" class="form-control profile-name-input" minlength="2" maxlength="40" autocomplete="name" enterkeyhint="done" aria-describedby="profile-name-help profile-name-error" required>
+                                    <button type="submit" id="btn-profile-name-save" class="btn btn-sm btn-brand rounded-pill px-3.5 py-2 fw-semibold">
+                                        Guardar
+                                    </button>
+                                    <button type="button" id="btn-profile-name-cancel" class="btn btn-sm btn-outline-brand rounded-pill px-3 py-2 text-white">
+                                        Cancelar
+                                    </button>
+                                    <button type="button" id="btn-profile-name-reset" class="btn btn-sm btn-link text-secondary text-decoration-none px-2 py-1 d-none" style="font-size: 0.76rem;">
+                                        Usar predeterminado
+                                    </button>
+                                </div>
+                                <div id="profile-name-help" class="text-secondary mt-1.5" style="font-size: 0.72rem;">Entre 2 y 40 caracteres. Se reflejará en tu perfil, menú y saludo inicial.</div>
+                                <div id="profile-name-error" class="text-danger mt-1 d-none" role="alert" style="font-size: 0.75rem;"></div>
+                            </form>
+
+                            <div id="profile-identity-status" class="profile-identity-status d-none mt-2" role="status" aria-live="polite"></div>
+                        </div>
                     </div>
 
-                    <div id="weekly-wrapped" class="mb-3"></div>
-                    <div id="monthly-wrapped" class="mb-3"></div>
-                    <div id="profile-records" class="mb-3"></div>
-                    <div id="profile-timeline" class="mb-3"></div>
-                    <div id="wrapped-teaser" class="mb-3"></div>
+                    <div id="profile-hero-stats" class="profile-hero-stats mt-3 pt-3">
+                        <div class="profile-hero-stat">
+                            <span class="profile-hero-stat-label">Nivel actual</span>
+                            <strong class="profile-hero-stat-value">Nv <span id="profile-stat-level">1</span></strong>
+                            <span id="profile-stat-rank" class="profile-hero-stat-sub">Novato</span>
+                        </div>
+                        <div class="profile-hero-stat">
+                            <span class="profile-hero-stat-label">Racha diaria</span>
+                            <strong class="profile-hero-stat-value"><span id="profile-stat-streak">0</span> días</strong>
+                            <span class="profile-hero-stat-sub">Mejor: <span id="profile-stat-best-streak">0</span></span>
+                        </div>
+                        <div class="profile-hero-stat">
+                            <span class="profile-hero-stat-label">Streams</span>
+                            <strong id="profile-stat-streams" class="profile-hero-stat-value">—</strong>
+                            <span class="profile-hero-stat-sub">Historial unificado</span>
+                        </div>
+                    </div>
+                </section>
 
-                    <div id="profile-section-content" class="pb-2">
+                <div class="row g-3 mb-3 align-items-start">
+                    <div id="profile-section-content" class="col-12 col-lg-7 d-flex flex-column gap-3">
                         <div class="text-center py-5 text-secondary">
                             <div class="spinner-border spinner-border-sm me-2 text-primary"></div>
                             Cargando tu progreso y nivel...
                         </div>
                     </div>
+                    <div id="profile-timeline" class="col-12 col-lg-5"></div>
                 </div>
+
+                <div class="row g-3 mb-3 align-items-stretch">
+                    <div id="profile-challenge-slot" class="col-12 col-lg-6"></div>
+                    <div id="profile-records" class="col-12 col-lg-6"></div>
+                </div>
+
+                <div id="wrapped-teaser" class="mb-3"></div>
+                <div id="weekly-wrapped" class="mb-3"></div>
+                <div id="monthly-wrapped" class="mb-3"></div>
             </div>
 
         </div>
@@ -868,7 +933,7 @@
     <div class="offcanvas offcanvas-end offcanvas-dark" tabindex="-1" id="burgerMenu" aria-labelledby="burgerMenuLabel" style="width: 360px; max-width: 88vw; background-color: #0c0c10; border-left: 1px solid rgba(255, 255, 255, 0.08);">
         <div class="offcanvas-header border-bottom border-secondary border-opacity-10 py-3 px-3">
             <div class="d-flex align-items-center gap-2" style="cursor: pointer;" onclick="handleSecretLogoTap(event)">
-                <img src="/logo.svg" style="width: 28px; height: 28px; object-fit: contain;">
+                <img src="/logo.png" style="width: 28px; height: 28px; object-fit: contain;">
                 <span class="fw-bold fs-6 tracking-wide">Tune<span style="color: var(--brand-primary);">Tracker</span></span>
             </div>
             <button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas" aria-label="Close"></button>
@@ -876,8 +941,8 @@
         <div class="offcanvas-body d-flex flex-column justify-content-between p-3" style="overflow-y: auto;">
             <!-- Top Section -->
             <div class="d-flex flex-column gap-3">
-                <!-- User Profile & Level Card en Drawer (Interactivo, abre Mi Progreso) -->
-                <div id="drawer-profile-card" class="p-3 rounded-3 border d-flex flex-column gap-2" style="background: linear-gradient(135deg, rgba(255,255,255,0.03), rgba(168,85,247,0.06)); border-color: rgba(255,255,255,0.08) !important; cursor: pointer;" title="Toca para ver tu progreso, nivel y racha" onclick="bootstrap.Offcanvas.getInstance(document.getElementById('burgerMenu'))?.hide(); switchAppView('profile');">
+                <!-- User Profile & Level Card en Drawer (Interactivo, abre Perfil) -->
+                <div id="drawer-profile-card" class="p-3 rounded-3 border d-flex flex-column gap-2" style="background: linear-gradient(135deg, rgba(255,255,255,0.03), rgba(168,85,247,0.06)); border-color: rgba(255,255,255,0.08) !important; cursor: pointer;" title="Toca para ver tu perfil, nivel y racha" onclick="bootstrap.Offcanvas.getInstance(document.getElementById('burgerMenu'))?.hide(); switchAppView('profile');">
                     <div class="d-flex align-items-center justify-content-between">
                         <div class="d-flex align-items-center gap-2.5 overflow-hidden">
                             <img id="drawer-user-img" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44' width='44' height='44'%3E%3Crect width='44' height='44' fill='%2318181c' rx='22'/%3E%3Ccircle cx='22' cy='16' r='6' fill='%23a855f7'/%3E%3Cpath d='M10 34c0-5 5.5-8 12-8s12 3 12 8z' fill='%23a855f7'/%3E%3C/svg%3e" class="rounded-circle border" style="width: 42px; height: 42px; object-fit: cover; border-color: var(--brand-primary) !important;" alt="Avatar" onerror="safeAvatarError(this)">
@@ -894,7 +959,7 @@
                     <div class="pt-1 border-top border-secondary border-opacity-10">
                         <div class="d-flex justify-content-between align-items-center mb-1" style="font-size: 0.72rem;">
                             <span id="drawer-level-title" class="text-white fw-semibold">Nivel 1 · Oyente Casual</span>
-                            <span class="text-primary" style="font-size: 0.68rem;">Ver progreso <i class="fa-solid fa-chevron-right ms-1"></i></span>
+                            <span class="text-primary" style="font-size: 0.68rem;">Ver perfil</span>
                         </div>
                         <div class="progress" style="height: 5px; background: rgba(255,255,255,0.08); border-radius: 3px;">
                             <div id="drawer-level-progress-bar" class="progress-bar" style="width: 0%; background: linear-gradient(90deg, #a855f7, #ec4899);"></div>
@@ -1152,7 +1217,7 @@
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4 text-center">
-                    <img src="/logo.svg" style="width: 64px; height: 64px; filter: drop-shadow(0 0 15px var(--brand-glow));" class="mb-3 rounded-3" alt="Logo">
+                    <img src="/logo.png" style="width: 64px; height: 64px; filter: drop-shadow(0 0 15px var(--brand-glow)); object-fit: contain;" class="mb-3 rounded-3" alt="Logo">
                     <h5 class="fw-bold mb-2">Instalar como App en tu Dispositivo</h5>
                     <p class="text-secondary small mb-3">
                         Úsala en pantalla completa sin barra de navegación, con acceso directo desde tu celular o escritorio y carga ultra rápida.
@@ -1261,7 +1326,7 @@
                     </div>
 
                     <div class="my-3 position-relative d-inline-block">
-                        <img id="milestone-artist-img" src="/logo.svg" alt="Artista" class="rounded-circle border border-2 border-warning shadow" style="width: 104px; height: 104px; object-fit: cover;" onerror="safeAvatarError(this)">
+                        <img id="milestone-artist-img" src="/logo.png" alt="Artista" class="rounded-circle border border-2 border-warning shadow" style="width: 104px; height: 104px; object-fit: cover;" onerror="safeAvatarError(this)">
                         <span id="milestone-badge-pill" class="position-absolute bottom-0 end-0 badge rounded-pill bg-warning text-dark fw-bold px-2.5 py-1 shadow" style="font-size: 0.76rem; transform: translate(10%, 10%);">
                             +100
                         </span>
@@ -1382,7 +1447,7 @@
             </div>
             <div class="d-flex align-items-center justify-content-between px-3 pt-1 pb-2">
                 <div class="d-flex align-items-center gap-2">
-                    <img src="/logo.svg" alt="TuneTracker" style="width: 18px; height: 18px; object-fit: contain;">
+                    <img src="/logo.png" alt="TuneTracker" style="width: 18px; height: 18px; object-fit: contain;">
                     <span id="wrapped-story-title" class="text-uppercase fw-bold" style="font-size: 0.65rem; letter-spacing: 0.1em; color: rgba(255,255,255,0.72);">TUNE TRACKER · WRAPPED 2026</span>
                 </div>
                 <form method="dialog" class="m-0">
@@ -1394,11 +1459,11 @@
             <div class="wrapped-story-body" id="wrapped-story-body"></div>
             <div class="wrapped-story-footer" id="wrapped-story-footer">
                 <button type="button" id="wrapped-btn-prev" class="btn btn-sm btn-outline-light btn-opacity-25 rounded-pill px-3 py-1" style="font-size: 0.74rem; border-color: rgba(255,255,255,0.18);" onclick="prevWrappedSlide()">
-                    <i class="fa-solid fa-chevron-left me-1"></i>Anterior
+                    Anterior
                 </button>
                 <span id="wrapped-slide-counter" class="text-secondary" style="font-size: 0.7rem;">1 / 4</span>
                 <button type="button" id="wrapped-btn-next" class="btn btn-sm btn-brand rounded-pill px-3 py-1 fw-semibold" style="font-size: 0.74rem;" onclick="nextWrappedSlide()">
-                    Siguiente<i class="fa-solid fa-chevron-right ms-1"></i>
+                    Siguiente
                 </button>
             </div>
         </div>
@@ -1511,7 +1576,8 @@
     <!-- App Logic -->
     <script src="/stats-engine.js?v=1"></script>
     <script src="/live-scrobble.js?v=2"></script>
-    <script src="/app.js?v=103"></script>
+    <script src="/profile-utils.js?v=1"></script>
+    <script src="/app.js?v=104"></script>
 
     <!-- Barra de Navegación Inferior Móvil (Bottom Navigation Bar) -->
     <nav id="bottom-nav-bar" class="bottom-nav-bar d-none">

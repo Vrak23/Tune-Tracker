@@ -1,16 +1,22 @@
-const CACHE_NAME = 'tunetracker-v137';
+const CACHE_NAME = 'tunetracker-v142';
 const STATIC_ASSETS = [
   '/',
   '/tops',
   '/analisis',
   '/curador',
+  '/perfil',
   '/progreso',
   '/index.html',
   '/styles.css',
   '/stats-engine.js',
   '/live-scrobble.js',
+  '/profile-utils.js',
   '/app.js',
-  '/logo.svg',
+  '/logo.png',
+  '/logo-192.png',
+  '/favicon.png',
+  '/apple-touch-icon.png',
+  '/brand-lockup.png',
   '/manifest.json',
   '/data/fast_home.json'
 ];

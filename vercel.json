@@ -26,6 +26,10 @@
       "destination": "/public/index.html"
     },
     {
+      "source": "/perfil",
+      "destination": "/public/index.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/public/$1"
     }

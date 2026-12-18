@@ -1869,6 +1869,8 @@ function setupEventListeners() {
         });
     });
 
+    setupProfileEditorListeners();
+
     // Sistema de Login con Contraseña, Registro (sin Last.fm obligatorio) y Botón Last.fm
     const tabAuthLogin = document.getElementById('tab-auth-login');
     const tabAuthRegister = document.getElementById('tab-auth-register');
@@ -3500,6 +3502,8 @@ function handleLogout() {
     accessToken = null;
     userProfileData = null;
     unifiedDb = null;
+    userCustomProfileCache = { key: null, data: null };
+    profileEditModeActive = false;
 
     if (currentlyPlayingTimer) {
         clearInterval(currentlyPlayingTimer);
@@ -3511,6 +3515,8 @@ function handleLogout() {
     if (drawerUserFollowers) drawerUserFollowers.textContent = '';
     if (drawerUserImg) drawerUserImg.src = DEFAULT_AVATAR_SVG;
     if (userImg) userImg.src = DEFAULT_AVATAR_SVG;
+    const heroAvatar = document.getElementById('profile-hero-avatar');
+    if (heroAvatar) heroAvatar.src = DEFAULT_AVATAR_SVG;
     if (drawerLastFmStatus) {
         drawerLastFmStatus.textContent = 'Opcional';
         drawerLastFmStatus.className = 'badge bg-secondary bg-opacity-25';
@@ -3953,14 +3959,533 @@ async function createSpotifyPlaylistWithDetails(payload) {
     throw new Error(detailMessage);
 }
 
-async function syncUserProfile() {
+const USER_CUSTOM_PROFILE_PREFIX = 'tunetracker_user_profile_v1_';
+const DEMO_CUSTOM_PROFILE_KEY = 'tunetracker_demo_profile_v1';
+let userCustomProfileCache = { key: null, data: null };
+let profileEditModeActive = false;
+let profileStatusTimer = null;
+
+function getActiveProfileKey() {
+    if (isDemoMode()) return 'demo';
+    const { key } = getCurrentNormalizedUser();
+    return key || 'guest';
+}
+
+function readLocalUserCustomProfile(profileKey) {
+    const utils = window.TuneTrackerProfile;
+    const fallback = { displayName: null, avatarDataUrl: null, updatedAt: null };
+    try {
+        const raw = profileKey === 'demo'
+            ? sessionStorage.getItem(DEMO_CUSTOM_PROFILE_KEY)
+            : localStorage.getItem(`${USER_CUSTOM_PROFILE_PREFIX}${profileKey}`);
+        if (!raw) return fallback;
+        const parsed = JSON.parse(raw);
+        return utils ? utils.normalizeCustomProfileRecord(parsed) : parsed;
+    } catch (e) {
+        return fallback;
+    }
+}
+
+function writeLocalUserCustomProfile(profileKey, record) {
+    const utils = window.TuneTrackerProfile;
+    const normalized = utils ? utils.normalizeCustomProfileRecord(record) : record;
+    userCustomProfileCache = { key: profileKey, data: normalized };
+    try {
+        const serialized = JSON.stringify(normalized);
+        if (profileKey === 'demo') {
+            sessionStorage.setItem(DEMO_CUSTOM_PROFILE_KEY, serialized);
+        } else {
+            localStorage.setItem(`${USER_CUSTOM_PROFILE_PREFIX}${profileKey}`, serialized);
+        }
+    } catch (e) {
+        console.warn('No se pudo guardar el perfil localmente:', e);
+    }
+    return normalized;
+}
+
+function getCurrentUserCustomProfile() {
+    const key = getActiveProfileKey();
+    if (userCustomProfileCache.key === key && userCustomProfileCache.data) {
+        return userCustomProfileCache.data;
+    }
+    const loaded = readLocalUserCustomProfile(key);
+    userCustomProfileCache = { key, data: loaded };
+    return loaded;
+}
+
+async function pushUserCustomProfileToCloud(profileKey, record) {
+    if (!profileKey || profileKey === 'demo' || profileKey === 'guest') return true;
+    const docId = `user_profile_${profileKey}`;
+    const payload = {
+        id: docId,
+        user_id: profileKey,
+        state: record,
+        updated_at: new Date().toISOString()
+    };
+
+    let supabaseOk = false;
+    try {
+        if (typeof SUPABASE_PROJECT_URL !== 'undefined' && typeof SUPABASE_ANON_KEY !== 'undefined') {
+            const res = await fetch(`${SUPABASE_PROJECT_URL}/rest/v1/spotitracker_profile`, {
+                method: 'POST',
+                headers: {
+                    'apikey': SUPABASE_ANON_KEY,
+                    'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
+                    'Content-Type': 'application/json',
+                    'Prefer': 'resolution=merge-duplicates'
+                },
+                body: JSON.stringify(payload)
+            });
+            supabaseOk = Boolean(res && res.ok);
+        }
+    } catch (e) {
+        console.warn('Error guardando perfil en Supabase:', e);
+    }
+
+    try {
+        if (firestoreDb && !isFirestoreBlocked) {
+            await firestoreDb.collection('spotitracker_profile').doc(docId).set(payload, { merge: true });
+        }
+    } catch (e) {
+        isFirestoreBlocked = true;
+    }
+    return supabaseOk;
+}
+
+async function pullUserCustomProfileFromCloud(profileKey) {
+    if (!profileKey || profileKey === 'demo' || profileKey === 'guest') {
+        return getCurrentUserCustomProfile();
+    }
+    const docId = `user_profile_${profileKey}`;
+    let remote = null;
+
+    try {
+        if (typeof SUPABASE_PROJECT_URL !== 'undefined' && typeof SUPABASE_ANON_KEY !== 'undefined') {
+            const res = await fetch(`${SUPABASE_PROJECT_URL}/rest/v1/spotitracker_profile?id=eq.${encodeURIComponent(docId)}&select=state`, {
+                headers: {
+                    'apikey': SUPABASE_ANON_KEY,
+                    'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
+                }
+            });
+            if (res.ok) {
+                const rows = await res.json();
+                if (rows?.[0]?.state && typeof rows[0].state === 'object') {
+                    remote = rows[0].state;
+                }
+            }
+        }
+    } catch (e) {}
+
+    if (!remote) {
+        try {
+            if (firestoreDb && !isFirestoreBlocked) {
+                const docSnap = await firestoreDb.collection('spotitracker_profile').doc(docId).get();
+                if (docSnap.exists) {
+                    const fbState = docSnap.data()?.state || docSnap.data();
+                    if (fbState && typeof fbState === 'object') remote = fbState;
+                }
+            }
+        } catch (e) {
+            isFirestoreBlocked = true;
+        }
+    }
+
+    const local = readLocalUserCustomProfile(profileKey);
+    const utils = window.TuneTrackerProfile;
+    const merged = (remote && utils) ? utils.mergeProfileRecords(local, remote) : (remote || local);
+    writeLocalUserCustomProfile(profileKey, merged);
+    applyUserProfileIdentityToUI();
+    return merged;
+}
+
+function getEffectiveUserIdentity() {
+    const customProfile = getCurrentUserCustomProfile();
+    const { user: lfmUser } = getLastFmCredentials();
+    const authUser = getCurrentAuthUser();
+
+    if (window.TuneTrackerProfile) {
+        return window.TuneTrackerProfile.computeProfileIdentity({
+            customProfile,
+            isDemo: isDemoMode(),
+            isOwner: isAppOwner(),
+            lastfmUser: lfmUser,
+            authUsername: authUser?.username || '',
+            defaultAvatar: DEFAULT_AVATAR_SVG
+        });
+    }
+
+    const fallbackName = isDemoMode()
+        ? 'Modo Demo'
+        : (isAppOwner() ? 'Rodrigo' : (lfmUser || authUser?.username || 'Usuario'));
+    return {
+        displayName: customProfile?.displayName || fallbackName,
+        greetingName: customProfile?.displayName || (isDemoMode() ? 'Explorador' : fallbackName),
+        handle: isDemoMode() ? 'Cuenta de demostración' : (authUser?.username ? `@${authUser.username}` : ''),
+        avatarUrl: customProfile?.avatarDataUrl || DEFAULT_AVATAR_SVG,
+        hasCustomAvatar: Boolean(customProfile?.avatarDataUrl),
+        hasCustomName: Boolean(customProfile?.displayName)
+    };
+}
+
+function showProfileIdentityStatus(message, isError = false) {
+    const statusEl = document.getElementById('profile-identity-status');
+    if (!statusEl) return;
+    if (profileStatusTimer) {
+        clearTimeout(profileStatusTimer);
+        profileStatusTimer = null;
+    }
+    statusEl.textContent = message;
+    statusEl.classList.remove('d-none', 'is-error');
+    if (isError) statusEl.classList.add('is-error');
+    profileStatusTimer = setTimeout(() => {
+        statusEl.classList.add('d-none');
+    }, 3800);
+}
+
+function renderProfileHeroBadges(identity, engagementInfo = lastEngagementInfo) {
+    const badgesEl = document.getElementById('profile-hero-badges');
+    if (!badgesEl) return;
+
+    const badges = [];
     if (isDemoMode()) {
-        if (drawerUserName) drawerUserName.textContent = 'Modo Demo';
+        badges.push('<span class="badge rounded-pill" style="background: rgba(56,189,248,0.16); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.35);">Modo Demo</span>');
+    } else if (isAppOwner()) {
+        badges.push('<span class="badge rounded-pill" style="background: rgba(251,191,36,0.16); color: #fde68a; border: 1px solid rgba(251,191,36,0.35);"><i class="fa-solid fa-crown me-1"></i>Admin</span>');
+    } else {
+        badges.push('<span class="badge rounded-pill" style="background: rgba(255,255,255,0.08); color: #f5f5f7; border: 1px solid rgba(255,255,255,0.16);">Cuenta Tune Tracker</span>');
+    }
+
+    const { user: lfmUser, key: lfmKey } = getLastFmCredentials();
+    if (!isDemoMode() && lfmUser && lfmKey) {
+        badges.push(`<span class="badge rounded-pill" style="background: rgba(239,68,68,0.16); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35);"><i class="fa-brands fa-lastfm me-1"></i>${escapeHtml(lfmUser)}</span>`);
+    }
+
+    if (engagementInfo?.level) {
+        badges.push(`<span class="badge rounded-pill" style="background: rgba(168,85,247,0.16); color: #e9d5ff; border: 1px solid rgba(168,85,247,0.35);">Nv ${engagementInfo.level.level} · ${escapeHtml(engagementInfo.level.rank.name)}</span>`);
+    }
+
+    badgesEl.innerHTML = badges.join('');
+}
+
+function updateProfileHeroStats(engagementInfo = lastEngagementInfo, db = null) {
+    const levelEl = document.getElementById('profile-stat-level');
+    const rankEl = document.getElementById('profile-stat-rank');
+    const streakEl = document.getElementById('profile-stat-streak');
+    const bestStreakEl = document.getElementById('profile-stat-best-streak');
+    const streamsEl = document.getElementById('profile-stat-streams');
+
+    if (engagementInfo?.level) {
+        if (levelEl) levelEl.textContent = String(engagementInfo.level.level);
+        if (rankEl) rankEl.textContent = engagementInfo.level.rank.name;
+    }
+
+    const streak = engagementInfo?.streak || getStreakInfo();
+    if (streakEl) streakEl.textContent = String(streak.current || 0);
+    if (bestStreakEl) bestStreakEl.textContent = String(streak.best || 0);
+
+    const activeDb = db || unifiedDb || spotifyDb;
+    if (streamsEl) {
+        if (activeDb && window.TuneTrackerStats) {
+            const overall = window.TuneTrackerStats.computeRangeStats({
+                db: activeDb,
+                liveTracks: lastFmRecentDelta,
+                source: 'unified',
+                range: 'overall',
+                tidalEstimates: typeof tidalEstimates !== 'undefined' ? tidalEstimates : null,
+                overrideDeltaFn: typeof getCustomOverrideDeltaPlays === 'function' ? getCustomOverrideDeltaPlays : null,
+                isOwner: isAppOwner()
+            });
+            streamsEl.textContent = formatNumber(Math.round(overall.plays || 0));
+        } else {
+            const bentoTotal = document.getElementById('home-bento-total-plays')?.textContent?.trim();
+            if (bentoTotal && /^\d/.test(bentoTotal)) streamsEl.textContent = bentoTotal;
+        }
+    }
+}
+
+function applyUserProfileIdentityToUI() {
+    const identity = getEffectiveUserIdentity();
+
+    if (userImg) {
+        userImg.src = identity.avatarUrl;
+        userImg.alt = `Foto de perfil de ${identity.displayName}`;
+    }
+    if (drawerUserImg) {
+        drawerUserImg.src = identity.avatarUrl;
+        drawerUserImg.alt = `Foto de perfil de ${identity.displayName}`;
+    }
+    if (drawerUserName) {
+        drawerUserName.textContent = identity.displayName;
+    }
+
+    const heroAvatar = document.getElementById('profile-hero-avatar');
+    const heroName = document.getElementById('profile-hero-name');
+    const heroHandle = document.getElementById('profile-hero-handle');
+    const btnRemoveAvatar = document.getElementById('btn-profile-avatar-remove');
+    const btnResetName = document.getElementById('btn-profile-name-reset');
+
+    if (heroAvatar) {
+        heroAvatar.src = identity.avatarUrl;
+        heroAvatar.alt = `Foto de perfil de ${identity.displayName}`;
+    }
+    if (heroName) heroName.textContent = identity.displayName;
+    if (heroHandle) {
+        heroHandle.textContent = identity.handle || '';
+        heroHandle.classList.toggle('d-none', !identity.handle);
+    }
+    if (btnRemoveAvatar) {
+        btnRemoveAvatar.classList.toggle('d-none', !identity.hasCustomAvatar);
+        btnRemoveAvatar.classList.toggle('d-inline-flex', identity.hasCustomAvatar);
+    }
+    if (btnResetName) {
+        btnResetName.classList.toggle('d-none', !identity.hasCustomName);
+    }
+
+    renderProfileHeroBadges(identity, lastEngagementInfo);
+    updateHomeGreetingOnly(identity);
+}
+
+function updateHomeGreetingOnly(identity = getEffectiveUserIdentity()) {
+    const greetingEl = document.getElementById('home-greeting');
+    if (!greetingEl) return;
+    const hour = new Date().getHours();
+    let greeting = '¡Hola de nuevo!';
+    if (hour >= 5 && hour < 12) greeting = 'Buenos días';
+    else if (hour >= 12 && hour < 19) greeting = 'Buenas tardes';
+    else greeting = 'Buenas noches';
+    greetingEl.innerHTML = `${greeting}, <span style="color: var(--brand-primary);">${escapeHtml(identity.greetingName)}</span>`;
+}
+
+async function processProfileAvatarFile(file) {
+    if (!file || !file.type || !file.type.startsWith('image/')) {
+        throw new Error('Selecciona un archivo de imagen válido (PNG, JPG, WebP o GIF).');
+    }
+    if (file.size > 12 * 1024 * 1024) {
+        throw new Error('La imagen es demasiado pesada (máximo 12 MB).');
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+    try {
+        const img = await new Promise((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = () => reject(new Error('No se pudo leer la imagen seleccionada.'));
+            el.src = objectUrl;
+        });
+
+        const srcW = img.naturalWidth || img.width;
+        const srcH = img.naturalHeight || img.height;
+        if (!srcW || !srcH) {
+            throw new Error('La imagen no tiene dimensiones válidas.');
+        }
+
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('El navegador no pudo procesar la imagen.');
+
+        const cropSize = Math.min(srcW, srcH);
+        const sx = Math.floor((srcW - cropSize) / 2);
+        const sy = Math.floor((srcH - cropSize) / 2);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, sx, sy, cropSize, cropSize, 0, 0, size, size);
+
+        let dataUrl = canvas.toDataURL('image/webp', 0.84);
+        if (!dataUrl.startsWith('data:image/webp')) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+        }
+        if (dataUrl.length > 260000) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.68);
+        }
+
+        const sanitized = window.TuneTrackerProfile
+            ? window.TuneTrackerProfile.sanitizeAvatarDataUrl(dataUrl)
+            : dataUrl;
+        if (!sanitized) {
+            throw new Error('No se pudo optimizar la imagen seleccionada.');
+        }
+        return sanitized;
+    } finally {
+        URL.revokeObjectURL(objectUrl);
+    }
+}
+
+async function saveProfileCustomizationChanges(partialUpdates, successMessage) {
+    const profileKey = getActiveProfileKey();
+    const current = getCurrentUserCustomProfile();
+    const nextRecord = {
+        displayName: Object.prototype.hasOwnProperty.call(partialUpdates, 'displayName')
+            ? partialUpdates.displayName
+            : current.displayName,
+        avatarDataUrl: Object.prototype.hasOwnProperty.call(partialUpdates, 'avatarDataUrl')
+            ? partialUpdates.avatarDataUrl
+            : current.avatarDataUrl,
+        updatedAt: new Date().toISOString()
+    };
+
+    const saved = writeLocalUserCustomProfile(profileKey, nextRecord);
+    applyUserProfileIdentityToUI();
+
+    const cloudOk = await pushUserCustomProfileToCloud(profileKey, saved);
+    if (profileKey === 'demo' || profileKey === 'guest') {
+        showProfileIdentityStatus(`${successMessage} (solo en esta sesión).`);
+    } else if (cloudOk) {
+        showProfileIdentityStatus(successMessage);
+    } else {
+        showProfileIdentityStatus(`${successMessage} (guardado localmente; se sincronizará al reconectar).`);
+    }
+}
+
+function setProfileNameEditMode(open) {
+    const displayRow = document.getElementById('profile-name-display-row');
+    const editForm = document.getElementById('profile-name-edit-form');
+    const input = document.getElementById('profile-display-name-input');
+    const errorEl = document.getElementById('profile-name-error');
+    const editBtn = document.getElementById('btn-profile-edit-name');
+
+    profileEditModeActive = Boolean(open);
+    if (displayRow) displayRow.classList.toggle('d-none', profileEditModeActive);
+    if (editForm) editForm.classList.toggle('d-none', !profileEditModeActive);
+
+    if (errorEl) {
+        errorEl.textContent = '';
+        errorEl.classList.add('d-none');
+    }
+    if (input) {
+        input.removeAttribute('aria-invalid');
+        if (profileEditModeActive) {
+            const identity = getEffectiveUserIdentity();
+            input.value = identity.displayName || '';
+            input.focus();
+            input.select();
+        }
+    }
+    if (!profileEditModeActive && editBtn) {
+        editBtn.focus();
+    }
+}
+
+function setupProfileEditorListeners() {
+    const avatarFileInput = document.getElementById('profile-avatar-file-input');
+    const btnAvatarEdit = document.getElementById('btn-profile-avatar-edit');
+    const btnAvatarTrigger = document.getElementById('btn-profile-avatar-trigger');
+    const btnAvatarRemove = document.getElementById('btn-profile-avatar-remove');
+    const btnEditName = document.getElementById('btn-profile-edit-name');
+    const btnCancelName = document.getElementById('btn-profile-name-cancel');
+    const btnResetName = document.getElementById('btn-profile-name-reset');
+    const nameForm = document.getElementById('profile-name-edit-form');
+    const nameInput = document.getElementById('profile-display-name-input');
+    const nameError = document.getElementById('profile-name-error');
+    const btnSaveName = document.getElementById('btn-profile-name-save');
+
+    const openFilePicker = () => {
+        if (!avatarFileInput) return;
+        avatarFileInput.value = '';
+        avatarFileInput.click();
+    };
+
+    if (btnAvatarEdit) btnAvatarEdit.addEventListener('click', openFilePicker);
+    if (btnAvatarTrigger) btnAvatarTrigger.addEventListener('click', openFilePicker);
+
+    if (avatarFileInput) {
+        avatarFileInput.addEventListener('change', async (e) => {
+            const file = e.target?.files?.[0];
+            if (!file) return;
+            try {
+                showProfileIdentityStatus('Procesando imagen...');
+                const avatarDataUrl = await processProfileAvatarFile(file);
+                await saveProfileCustomizationChanges({ avatarDataUrl }, 'Foto de perfil actualizada.');
+            } catch (err) {
+                showProfileIdentityStatus(err?.message || 'No se pudo actualizar la foto de perfil.', true);
+            } finally {
+                avatarFileInput.value = '';
+            }
+        });
+    }
+
+    if (btnAvatarRemove) {
+        btnAvatarRemove.addEventListener('click', async () => {
+            await saveProfileCustomizationChanges({ avatarDataUrl: null }, 'Se restableció la foto predeterminada.');
+        });
+    }
+
+    if (btnEditName) {
+        btnEditName.addEventListener('click', () => setProfileNameEditMode(true));
+    }
+    if (btnCancelName) {
+        btnCancelName.addEventListener('click', () => setProfileNameEditMode(false));
+    }
+    if (btnResetName) {
+        btnResetName.addEventListener('click', async () => {
+            await saveProfileCustomizationChanges({ displayName: null }, 'Se restableció el nombre predeterminado.');
+            setProfileNameEditMode(false);
+        });
+    }
+
+    if (nameInput) {
+        nameInput.addEventListener('input', () => {
+            if (nameError) {
+                nameError.textContent = '';
+                nameError.classList.add('d-none');
+            }
+            nameInput.removeAttribute('aria-invalid');
+        });
+        nameInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                setProfileNameEditMode(false);
+                return;
+            }
+            if (e.key === 'Enter' && (e.isComposing || e.keyCode === 229)) {
+                e.preventDefault();
+            }
+        });
+    }
+
+    if (nameForm) {
+        nameForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const rawValue = nameInput ? nameInput.value : '';
+            const result = window.TuneTrackerProfile
+                ? window.TuneTrackerProfile.validateProfileDisplayName(rawValue)
+                : { valid: rawValue.trim().length >= 2, value: rawValue.trim(), error: 'Ingresa al menos 2 caracteres.' };
+
+            if (!result.valid) {
+                if (nameError) {
+                    nameError.textContent = result.error;
+                    nameError.classList.remove('d-none');
+                }
+                if (nameInput) {
+                    nameInput.setAttribute('aria-invalid', 'true');
+                    nameInput.focus();
+                }
+                return;
+            }
+
+            if (btnSaveName) btnSaveName.disabled = true;
+            try {
+                await saveProfileCustomizationChanges({ displayName: result.value }, 'Nombre de perfil guardado.');
+                setProfileNameEditMode(false);
+            } finally {
+                if (btnSaveName) btnSaveName.disabled = false;
+            }
+        });
+    }
+}
+
+async function syncUserProfile() {
+    applyUserProfileIdentityToUI();
+
+    if (isDemoMode()) {
         if (drawerUserFollowers) drawerUserFollowers.textContent = 'Datos de ejemplo • Sin cuenta vinculada';
-        if (userImg) userImg.src = DEFAULT_AVATAR_SVG;
-        if (drawerUserImg) drawerUserImg.src = DEFAULT_AVATAR_SVG;
         return;
     }
+
+    const profileKey = getActiveProfileKey();
+    pullUserCustomProfileFromCloud(profileKey).catch(() => {});
 
     const { user, key } = getLastFmCredentials();
     if (user && key) {
@@ -3970,10 +4495,8 @@ async function syncUserProfile() {
 
     const authUser = getCurrentAuthUser();
     if (authUser && authUser.username) {
-        if (drawerUserName) drawerUserName.textContent = `@${authUser.username}`;
         if (drawerUserFollowers) drawerUserFollowers.textContent = 'Cuenta Tune Tracker • Sin Last.fm';
-        if (userImg) userImg.src = DEFAULT_AVATAR_SVG;
-        if (drawerUserImg) drawerUserImg.src = DEFAULT_AVATAR_SVG;
+        applyUserProfileIdentityToUI();
     }
 }
 
@@ -4308,9 +4831,7 @@ async function fetchLastFmGlobalStats(options = {}) {
         if (stripAlbums) stripAlbums.textContent = formatNumber(uniqueAlbums);
 
         if (updateProfileUI) {
-            if (userImg) userImg.src = DEFAULT_AVATAR_SVG;
-            if (drawerUserImg) drawerUserImg.src = DEFAULT_AVATAR_SVG;
-            if (drawerUserName) drawerUserName.textContent = displayUser;
+            applyUserProfileIdentityToUI();
             if (drawerUserFollowers) drawerUserFollowers.textContent = `${formatNumber(dedupedTracks.length)} reproducciones sincronizadas`;
         }
         renderYearsFilter(2021, 1);
@@ -5400,7 +5921,7 @@ async function showItemStats(type, name, artist, isBack = false) {
 
     // Cover artwork resolution
     const artKey = `${type}::${normalizeKey(name)}::${normalizeKey(artist || '')}`;
-    const coverImg = (artCache[artKey] && typeof artCache[artKey] === 'string' && artCache[artKey].includes('scdn.co')) ? artCache[artKey] : (artCache[artKey] || '/logo.svg');
+    const coverImg = (artCache[artKey] && typeof artCache[artKey] === 'string' && artCache[artKey].includes('scdn.co')) ? artCache[artKey] : (artCache[artKey] || '/logo.png');
 
     // Spotify Link
     const spotifyQuery = encodeURIComponent(`${name} ${artist || ''}`.trim());
@@ -5428,7 +5949,7 @@ async function showItemStats(type, name, artist, isBack = false) {
     const backBtnHtml = itemStatsHistory.length > 0 ? `
         <div class="mb-2.5">
             <button type="button" class="btn btn-sm text-white border-0 px-2.5 py-1 d-inline-flex align-items-center gap-1.5" onclick="goBackItemStats()" style="background-color: rgba(255, 255, 255, 0.08); font-size: 0.74rem; border-radius: 6px; cursor: pointer; transition: background 0.15s ease;" onmouseover="this.style.backgroundColor='rgba(255,255,255,0.15)'" onmouseout="this.style.backgroundColor='rgba(255,255,255,0.08)'">
-                <i class="fa-solid fa-arrow-left"></i> Volver a ${itemStatsHistory[itemStatsHistory.length - 1].name}
+                Volver a ${itemStatsHistory[itemStatsHistory.length - 1].name}
             </button>
         </div>
     ` : '';
@@ -5915,7 +6436,8 @@ function renderShareCardContent() {
     const wrapper = document.getElementById('share-card-canvas-wrapper');
     if (!wrapper) return;
     const { user } = getLastFmCredentials();
-    const userName = userProfileData?.display_name || user || 'Vrak_23';
+    const identity = getEffectiveUserIdentity();
+    const userName = identity.displayName || userProfileData?.display_name || user || 'Vrak_23';
     const dateStr = new Date().toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' });
     const periodLabel = getRangeLabel(currentRange);
     const items = (currentLoadedItems || []).slice(0, 8);
@@ -5964,7 +6486,7 @@ function renderShareCardContent() {
     wrapper.innerHTML = `
         <div class="d-flex align-items-center justify-content-between mb-3 border-bottom border-secondary border-opacity-25 pb-2">
             <div class="d-flex align-items-center gap-2">
-                <img src="/logo.svg" style="width: 30px; height: 30px; object-fit: contain;">
+                <img src="/logo.png" style="width: 30px; height: 30px; object-fit: contain;">
                 <div class="text-start leading-tight">
                     <div class="fw-bold small" style="color: #f5f5f7;">${currentShareCardTheme === 'apple' ? 'Replay Pro' : 'SpotiTracker'}</div>
                     <small id="card-period-label" class="text-secondary" style="font-size: 0.68rem;">${escapeHtml(periodLabel)}</small>
@@ -6821,8 +7343,8 @@ function sendPushMilestoneNotification(artistName, milestone) {
     const title = `🎉 ¡Hito Alcanzado en Spotify Tracker!`;
     const options = {
         body: `¡${artistName} acaba de superar las ${milestone} reproducciones en tu biblioteca!`,
-        icon: '/logo.svg',
-        badge: '/logo.svg',
+        icon: '/logo.png',
+        badge: '/logo.png',
         tag: `milestone-${normalizeKey(artistName)}-${milestone}`,
         renotify: true
     };
@@ -6867,7 +7389,7 @@ async function showArtistMilestoneCelebration(data) {
     }
 
     if (imgEl) {
-        imgEl.src = '/logo.svg';
+        imgEl.src = '/logo.png';
         const artKey = `artist::${normalizeKey(name)}::`;
         if (artCache[artKey]) {
             imgEl.src = artCache[artKey];
@@ -6981,7 +7503,7 @@ function renderTrophiesMilestonesTab(db) {
         nearContainer.innerHTML = nearList.map(a => {
             const safeName = a.name.replace(/'/g, "\\'");
             const artKey = `artist::${normalizeKey(a.name)}::`;
-            const cover = artCache[artKey] || '/logo.svg';
+            const cover = artCache[artKey] || '/logo.png';
             const imgId = `near-art-img-${Math.abs(normalizeKey(a.name).split('').reduce((acc, c) => acc + c.charCodeAt(0), 0))}`;
             return `
                 <div class="card-uniform p-2" onclick="showItemStats('artist', '${safeName}', '')" style="cursor: pointer; min-height: 48px;">
@@ -7029,7 +7551,7 @@ function renderTrophiesMilestonesTab(db) {
             const safeName = a.name.replace(/'/g, "\\'");
             const milestone = Math.floor(a.effectivePlays / 100) * 100;
             const artKey = `artist::${normalizeKey(a.name)}::`;
-            const cover = artCache[artKey] || '/logo.svg';
+            const cover = artCache[artKey] || '/logo.png';
             const imgId = `achieved-art-img-${idx}`;
             return `
                 <div class="card-uniform p-1.5 px-2.5" style="min-height: 44px;">
@@ -8641,7 +9163,7 @@ function renderCuratorBenchList() {
         html += `
             <div class="text-center pt-2 pb-1">
                 <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 text-secondary" style="font-size: 0.72rem;" onclick="toggleCuratorShowAllCandidates()">
-                    ${isTop25View ? `<i class="fa-solid fa-chevron-down me-1"></i> Ver todas las candidatas (+${baseBench.length - 25})` : `<i class="fa-solid fa-chevron-up me-1"></i> Volver al Top 25`}
+                    ${isTop25View ? `Ver todas las candidatas (+${baseBench.length - 25})` : `Volver al Top 25`}
                 </button>
             </div>
         `;
@@ -9496,7 +10018,7 @@ function renderCapsuleContent(db, year, monthKey, monthName) {
     }
 
     const artKey = topArtist ? `artist::${normalizeKey(topArtist.name)}::` : '';
-    const topArtistCover = artCache[artKey] || '/logo.svg';
+    const topArtistCover = artCache[artKey] || '/logo.png';
 
     content.innerHTML = `
         <div class="p-3 rounded-3 mb-3 border border-info border-opacity-20" style="background: rgba(6, 182, 212, 0.08);">
@@ -9527,7 +10049,7 @@ function renderCapsuleContent(db, year, monthKey, monthName) {
                 const safeName = (t.name || '').replace(/'/g, "\\'");
                 const safeArtist = (t.artist || '').replace(/'/g, "\\'");
                 const tArtKey = `track::${normalizeKey(t.name)}::${normalizeKey(t.artist || '')}`;
-                const cover = artCache[tArtKey] || '/logo.svg';
+                const cover = artCache[tArtKey] || '/logo.png';
                 const imgId = `capsule-trk-img-${idx}`;
                 return `
                     <div class="card-uniform p-1.5 px-2.5 cursor-pointer" onclick="showItemStats('track', '${safeName}', '${safeArtist}')" style="min-height: 42px;">
@@ -9695,7 +10217,7 @@ function renderTriviaQuestion() {
         <div id="trivia-feedback-box" class="d-none p-2.5 rounded-3 border mb-3" style="font-size: 0.76rem;"></div>
         <div id="trivia-next-container" class="d-none text-end">
             <button type="button" class="btn btn-sm btn-brand rounded-pill px-4 py-1.5 fw-semibold" onclick="advanceTriviaQuestion()" style="font-size: 0.8rem;">
-                ${qNum === totalQ ? 'Ver Resultados' : 'Siguiente Pregunta <i class="fa-solid fa-arrow-right ms-1"></i>'}
+                ${qNum === totalQ ? 'Ver Resultados' : 'Siguiente Pregunta'}
             </button>
         </div>
     `;
@@ -10114,6 +10636,7 @@ function mergeStreamOverridesObjects(localOvr, remoteOvr) {
 }
 
 async function pushProfileToCloud() {
+    if (isDemoMode()) return false;
     const st = getProfileState();
     st.streamOverrides = getCustomStreamOverrides();
     const payload = {
@@ -10519,9 +11042,12 @@ async function refreshEngagement() {
         lastEngagementInfo = { challenge, streak, level };
         // renderEngagementStrip(lastEngagementInfo);
         renderEngagementPill(lastEngagementInfo);
+        updateProfileHeroStats(lastEngagementInfo);
+        renderProfileHeroBadges(getEffectiveUserIdentity(), lastEngagementInfo);
 
-        const modalEl = document.getElementById('progressModal');
-        if (modalEl && modalEl.classList.contains('show')) renderProgressModal(lastEngagementInfo);
+        if (currentActiveView === 'profile') {
+            renderProgressModal(lastEngagementInfo);
+        }
     } catch (e) {
         console.warn('Error actualizando engagement:', e);
     } finally {
@@ -10591,7 +11117,6 @@ function renderEngagementStrip({ challenge, streak, level }) {
                     <div class="fw-bold text-white" style="font-size:0.85rem;"><i class="fa-solid fa-fire me-1 text-warning"></i>${streak.current}</div>
                     <div class="text-secondary" style="font-size:0.60rem;">días</div>
                 </div>
-                <i class="fa-solid fa-chevron-right text-muted opacity-50 ms-1" style="font-size:0.70rem;"></i>
             </div>
         </div>
     `;
@@ -10658,6 +11183,7 @@ function renderStreakCalendar(daySet) {
 
 function renderProgressModal({ challenge, streak, level }) {
     const body = document.getElementById('profile-section-content') || document.getElementById('progress-modal-body');
+    const challengeSlot = document.getElementById('profile-challenge-slot');
     if (!body) return;
 
     const st = getProfileState();
@@ -10673,24 +11199,42 @@ function renderProgressModal({ challenge, streak, level }) {
         return `<span class="badge rounded-pill px-2.5 py-1" style="background:${got ? 'rgba(234,179,8,0.15)' : 'rgba(255,255,255,0.04)'};border:1px solid ${got ? 'rgba(234,179,8,0.45)' : 'rgba(255,255,255,0.1)'};color:${got ? '#fbbf24' : '#8b8b99'};font-size:0.72rem;"><i class="fa-solid ${got ? 'fa-award text-warning' : 'fa-lock opacity-50'} me-1"></i>${n} días</span>`;
     }).join(' ');
 
+    const challengeHtml = `
+        <div class="profile-progress-card h-100 d-flex flex-column justify-content-between" style="background:radial-gradient(circle at 90% 0%, rgba(234,179,8,0.12), transparent 42%), linear-gradient(145deg, rgba(33,36,44,0.72), rgba(11,13,18,0.84)); border-color:rgba(234,179,8,0.28);">
+            <div>
+                <div class="d-flex align-items-center justify-content-between mb-2 gap-2">
+                    <span class="fw-bold text-white" style="font-size:0.88rem;"><i class="fa-solid ${ch.icon} text-warning me-1.5"></i>Reto del día: ${ch.title}</span>
+                    <span class="badge flex-shrink-0" style="background:rgba(234,179,8,0.15);color:#fbbf24;border:1px solid rgba(234,179,8,0.35);">+40 XP</span>
+                </div>
+                <p class="text-secondary mb-3" style="font-size:0.80rem;">${ch.desc}</p>
+                <div class="progress" style="height:8px;background:rgba(255,255,255,0.08);border-radius:4px;">
+                    <div class="progress-bar ${done ? 'bg-success' : ''}" style="width:${pct}%;${done ? '' : 'background:linear-gradient(90deg,#f59e0b,#eab308);'}"></div>
+                </div>
+            </div>
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-3 pt-2 border-top border-secondary border-opacity-10" style="font-size:0.74rem;">
+                <span class="${done ? 'text-success fw-semibold' : 'text-secondary'}">${done ? '✓ ¡Completado hoy!' : (hasSource ? `Progreso: ${progress} / ${ch.target}` : 'Conecta Last.fm para registrar tus escuchas del día')}</span>
+                ${canReroll ? '<button type="button" class="btn btn-sm btn-outline-secondary text-white rounded-pill py-1 px-2.5" style="font-size:0.72rem;" onclick="rerollDailyChallenge()"><i class="fa-solid fa-shuffle me-1"></i>Cambiar reto</button>' : ''}
+            </div>
+        </div>
+    `;
+
     body.innerHTML = `
-        <!-- Nivel -->
-        <div class="p-3 rounded-3 mb-3" style="background:linear-gradient(135deg,rgba(168,85,247,0.14),rgba(236,72,153,0.08));border:1px solid rgba(168,85,247,0.3);">
+        <div class="profile-progress-card" style="background:radial-gradient(circle at 90% 0%, rgba(168,85,247,0.16), transparent 42%), linear-gradient(145deg, rgba(33,36,44,0.72), rgba(11,13,18,0.84)); border-color:rgba(168,85,247,0.32);">
             <div class="d-flex align-items-center gap-3 mb-2">
-                <span style="font-size:2.2rem;line-height:1;">${level.rank.icon}</span>
-                <div class="flex-grow-1">
+                <span style="font-size:2.1rem;line-height:1;">${level.rank.icon}</span>
+                <div class="flex-grow-1 min-w-0">
                     <div class="fw-bold text-white" style="font-size:1.05rem;">Nivel ${level.level} · ${level.rank.name}</div>
-                    <div class="text-secondary" style="font-size:0.74rem;">${formatNumber(level.xp)} XP en total</div>
+                    <div class="text-secondary" style="font-size:0.74rem; font-variant-numeric: tabular-nums;">${formatNumber(level.xp)} XP en total</div>
                 </div>
             </div>
             <div class="progress" style="height:8px;background:rgba(255,255,255,0.08);border-radius:4px;">
                 <div class="progress-bar" style="width:${level.pct}%;background:linear-gradient(90deg,#a855f7,#ec4899);"></div>
             </div>
-            <div class="d-flex justify-content-between text-secondary mt-1" style="font-size:0.68rem;">
+            <div class="d-flex justify-content-between text-secondary mt-1" style="font-size:0.68rem; font-variant-numeric: tabular-nums;">
                 <span>Nv ${level.level}</span>
                 <span>Faltan ${formatNumber(level.nextXp - level.xp)} XP para Nv ${level.level + 1}</span>
             </div>
-            <div class="row g-1 mt-2" style="font-size:0.68rem;">
+            <div class="row g-1 mt-2 pt-2 border-top border-secondary border-opacity-10" style="font-size:0.70rem; font-variant-numeric: tabular-nums;">
                 <div class="col-6"><span class="text-secondary">Reproducciones</span> <strong class="text-white float-end">+${formatNumber(b.xpPlays)}</strong></div>
                 <div class="col-6"><span class="text-secondary">Hitos +100</span> <strong class="text-white float-end">+${formatNumber(b.xpMilestones)}</strong></div>
                 <div class="col-6"><span class="text-secondary">Retos (${completedCount})</span> <strong class="text-white float-end">+${formatNumber(b.xpChallenges)}</strong></div>
@@ -10698,32 +11242,21 @@ function renderProgressModal({ challenge, streak, level }) {
             </div>
         </div>
 
-        <!-- Reto del día -->
-        <div class="p-3 rounded-3 mb-3" style="background:rgba(234,179,8,0.07);border:1px solid rgba(234,179,8,0.28);">
-            <div class="d-flex align-items-center justify-content-between mb-1">
-                <span class="fw-bold text-white" style="font-size:0.84rem;"><i class="fa-solid ${ch.icon} text-warning me-1.5"></i>Reto del día: ${ch.title}</span>
-                <span class="badge" style="background:rgba(234,179,8,0.15);color:#fbbf24;border:1px solid rgba(234,179,8,0.35);">+40 XP</span>
-            </div>
-            <div class="text-secondary mb-2" style="font-size:0.78rem;">${ch.desc}</div>
-            <div class="progress" style="height:8px;background:rgba(255,255,255,0.08);border-radius:4px;">
-                <div class="progress-bar ${done ? 'bg-success' : ''}" style="width:${pct}%;${done ? '' : 'background:linear-gradient(90deg,#f59e0b,#eab308);'}"></div>
-            </div>
-            <div class="d-flex align-items-center justify-content-between mt-2" style="font-size:0.74rem;">
-                <span class="${done ? 'text-success fw-semibold' : 'text-secondary'}">${done ? '✓ ¡Completado hoy!' : (hasSource ? `Progreso: ${progress} / ${ch.target}` : 'Conecta Last.fm para registrar tus escuchas del día')}</span>
-                ${canReroll ? '<button type="button" class="btn btn-sm btn-outline-secondary text-white rounded-pill py-0 px-2" style="font-size:0.7rem;" onclick="rerollDailyChallenge()"><i class="fa-solid fa-shuffle me-1"></i>Cambiar reto</button>' : ''}
-            </div>
-        </div>
-
-        <!-- Racha -->
-        <div class="p-3 rounded-3" style="background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.08);">
+        <div class="profile-progress-card">
             <div class="d-flex align-items-center justify-content-between mb-2">
-                <span class="fw-bold text-white" style="font-size:0.84rem;"><i class="fa-solid fa-fire text-warning me-1"></i> Racha: ${streak.current} día${streak.current === 1 ? '' : 's'}</span>
-                <span class="text-secondary" style="font-size:0.72rem;">Mejor racha: <strong class="text-white">${streak.best}</strong></span>
+                <span class="fw-bold text-white" style="font-size:0.86rem;"><i class="fa-solid fa-fire text-warning me-1.5"></i>Racha: ${streak.current} día${streak.current === 1 ? '' : 's'}</span>
+                <span class="text-secondary" style="font-size:0.72rem; font-variant-numeric: tabular-nums;">Mejor racha: <strong class="text-white">${streak.best}</strong></span>
             </div>
             ${renderStreakCalendar(streak.days)}
             <div class="d-flex flex-wrap gap-1.5 mt-2">${medals}</div>
         </div>
+
+        ${challengeSlot ? '' : challengeHtml}
     `;
+
+    if (challengeSlot) {
+        challengeSlot.innerHTML = challengeHtml;
+    }
 }
 
 async function openProfileSection() {
@@ -10743,7 +11276,7 @@ const VIEW_ROUTES = {
     catalog: '/tops',
     hub: '/analisis',
     curator: '/curador',
-    profile: '/progreso'
+    profile: '/perfil'
 };
 
 const VIEW_TITLES = {
@@ -10751,11 +11284,12 @@ const VIEW_TITLES = {
     catalog: 'Tops & Catalogo',
     hub: 'Analisis & Historial',
     curator: 'Curador Semestral',
-    profile: 'Mi Progreso'
+    profile: 'Mi Perfil'
 };
 
 function getViewFromPath(pathname) {
     const normalizedPath = (pathname || '/').replace(/\/+$/, '') || '/';
+    if (normalizedPath === '/progreso') return 'profile';
     const entry = Object.entries(VIEW_ROUTES).find(([, route]) =>
         route === normalizedPath
     );
@@ -11449,11 +11983,11 @@ function renderAnalysisMonthlyReport(container) {
 
             <div class="lfm-date-bar">
                 <button type="button" class="lfm-date-nav-btn" onclick="shiftMonthlyReport(-1)" title="Mes anterior">
-                    <i class="fa-solid fa-arrow-left"></i>
+                    Anterior
                 </button>
                 <div class="lfm-date-range-label">${dateRangeLabel}</div>
                 <button type="button" class="lfm-date-nav-btn" onclick="shiftMonthlyReport(1)" ${offset >= 0 ? 'disabled' : ''} title="Mes siguiente">
-                    <i class="fa-solid fa-arrow-right"></i>
+                    Siguiente
                 </button>
             </div>
 
@@ -11839,11 +12373,11 @@ function renderAnalysisWeekly(container) {
 
             <div class="lfm-date-bar">
                 <button type="button" class="lfm-date-nav-btn" onclick="shiftWeeklyReport(-1)" title="Semana anterior">
-                    <i class="fa-solid fa-arrow-left"></i>
+                    Anterior
                 </button>
                 <div class="lfm-date-range-label">${dateRangeLabel}</div>
                 <button type="button" class="lfm-date-nav-btn" onclick="shiftWeeklyReport(1)" ${offset >= 0 ? 'disabled' : ''} title="Semana siguiente">
-                    <i class="fa-solid fa-arrow-right"></i>
+                    Siguiente
                 </button>
             </div>
 
@@ -12104,10 +12638,18 @@ function renderAnalysisSummary(container) {
         </div>
         <div class="analysis-layout">
             <div>
-                <div class="analysis-overview-card">
+                <div class="analysis-overview-card mb-3">
                     <div class="apple-eyebrow text-primary mb-1"><i class="fa-solid fa-arrow-trend-up me-1"></i>EVOLUCIÓN DE ARTISTAS</div>
                     <h5 class="text-white fw-bold mb-3">Quién definió cada etapa</h5>
                     ${evolution || '<div class="text-secondary small">No hay evolución anual disponible.</div>'}
+                </div>
+                <div class="analysis-overview-card">
+                    <div class="apple-eyebrow text-warning mb-1"><i class="fa-solid fa-fire me-1"></i>PERIODOS MÁS INTENSOS</div>
+                    <h5 class="text-white fw-bold mb-3">Tus picos de escucha</h5>
+                    <div class="row g-2">
+                        <div class="col-12 col-md-6"><div class="weekly-wrapped-stat"><div class="text-secondary" style="font-size:0.68rem;">Día con más reproducciones</div><div class="text-warning fw-bold fs-5">${formatNumber(topDay?.count || 0)}</div><div class="text-secondary" style="font-size:0.68rem;">${topDayLabel}</div></div></div>
+                        <div class="col-12 col-md-6"><div class="weekly-wrapped-stat"><div class="text-secondary" style="font-size:0.68rem;">Mes con más reproducciones</div><div class="text-warning fw-bold fs-5">${formatNumber(topMonth?.plays || 0)}</div><div class="text-secondary" style="font-size:0.68rem;">${topMonthLabel}</div></div></div>
+                    </div>
                 </div>
             </div>
             <div>
@@ -12120,16 +12662,6 @@ function renderAnalysisSummary(container) {
                     </div>
                 </div>
             </div>
-            <div class="col-12">
-                <div class="analysis-overview-card">
-                    <div class="apple-eyebrow text-warning mb-1"><i class="fa-solid fa-fire me-1"></i>PERIODOS MÁS INTENSOS</div>
-                    <h5 class="text-white fw-bold mb-3">Tus picos de escucha</h5>
-                    <div class="row g-2">
-                        <div class="col-12 col-md-6"><div class="weekly-wrapped-stat"><div class="text-secondary" style="font-size:0.68rem;">Día con más reproducciones</div><div class="text-warning fw-bold fs-5">${formatNumber(topDay?.count || 0)}</div><div class="text-secondary" style="font-size:0.68rem;">${topDayLabel}</div></div></div>
-                        <div class="col-12 col-md-6"><div class="weekly-wrapped-stat"><div class="text-secondary" style="font-size:0.68rem;">Mes con más reproducciones</div><div class="text-warning fw-bold fs-5">${formatNumber(topMonth?.plays || 0)}</div><div class="text-secondary" style="font-size:0.68rem;">${topMonthLabel}</div></div></div>
-                    </div>
-                </div>
-            </div>
         </div>
     `;
 }
@@ -12138,30 +12670,7 @@ window.renderAnalysisOverview = renderAnalysisOverview;
 async function refreshHomeView() {
     try {
         // 1. Saludo según hora del día y usuario
-        const greetingEl = document.getElementById('home-greeting');
-        if (greetingEl) {
-            const hour = new Date().getHours();
-            let greeting = '¡Hola de nuevo!';
-            if (hour >= 5 && hour < 12) greeting = 'Buenos días';
-            else if (hour >= 12 && hour < 19) greeting = 'Buenas tardes';
-            else greeting = 'Buenas noches';
-
-            const lfmUser = (localStorage.getItem('lastfm_user') || '').trim();
-            let name = 'Explorador';
-            if (isDemoMode()) {
-                name = 'Explorador';
-            } else if (isAppOwner()) {
-                name = 'Rodrigo';
-            } else if (lfmUser) {
-                name = `@${lfmUser}`;
-            } else if (userProfileData && userProfileData.display_name) {
-                name = userProfileData.display_name.split(' ')[0];
-            } else {
-                const authU = getCurrentAuthUser();
-                if (authU && authU.username) name = `@${authU.username}`;
-            }
-            greetingEl.innerHTML = `${greeting}, <span style="color: var(--brand-primary);">${escapeHtml(name)}</span>`;
-        }
+        updateHomeGreetingOnly();
 
         // 2. Racha en home usando getStreakInfo
         const streakInfo = getStreakInfo();
@@ -12409,6 +12918,7 @@ async function renderHomeHighlights(db) {
 }
 
 async function renderProfileSection() {
+    applyUserProfileIdentityToUI();
     const container = document.getElementById('profile-section-content');
     if (!container) return;
     renderWeeklyWrapped();
@@ -12416,6 +12926,7 @@ async function renderProfileSection() {
         fetchLastFmDelta().then(() => renderWeeklyWrapped());
     }
     const db = await getActiveDatabase();
+    updateProfileHeroStats(lastEngagementInfo, db);
     if (db) {
         renderMonthlyWrapped(db);
         renderProfileRecords();
@@ -12518,7 +13029,7 @@ function renderWeeklyWrapped() {
     const formatDay = value => value.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
     const periodLabel = `${formatDay(start)} — ${formatDay(end)}`;
     const topTrack = tracks[0];
-    const cover = topTrack ? (artCache[topTrack.coverKey] || FALLBACK_ART_SVG) : '/logo.svg';
+    const cover = topTrack ? (artCache[topTrack.coverKey] || FALLBACK_ART_SVG) : '/logo.png';
     const recordLabel = isRecord && streams > 0
         ? '¡Nuevo récord semanal!'
         : `${formatNumber(previousRecord)} streams es tu récord`;
@@ -12708,12 +13219,23 @@ function renderMonthlyWrapped(db) {
 
 async function renderProfileRecords() {
     const box = document.getElementById('profile-records');
+    const challengeSlot = document.getElementById('profile-challenge-slot');
     if (!box) return;
     const insights = await loadInsightsData();
     const records = insights?.records;
     if (!records?.topDay) {
         box.innerHTML = '';
+        box.classList.add('d-none');
+        if (challengeSlot) {
+            challengeSlot.classList.remove('col-lg-6');
+            challengeSlot.classList.add('col-lg-12');
+        }
         return;
+    }
+    box.classList.remove('d-none');
+    if (challengeSlot) {
+        challengeSlot.classList.remove('col-lg-12');
+        challengeSlot.classList.add('col-lg-6');
     }
     const date = new Date(`${records.topDay.date}T12:00:00Z`).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
     box.innerHTML = `
@@ -13820,13 +14342,13 @@ function renderWrappedSlide(index) {
     if (nextBtn) {
         nextBtn.innerHTML = slide === 3
             ? 'Finalizar<i class="fa-solid fa-check ms-1"></i>'
-            : 'Siguiente<i class="fa-solid fa-chevron-right ms-1"></i>';
+            : 'Siguiente';
     }
 
     const topTrack = data.tracks[0];
     const topArtist = data.artists[0];
-    const trackCover = topTrack ? (artCache[topTrack.coverKey] || FALLBACK_ART_SVG) : '/logo.svg';
-    const artistCover = topArtist ? (artCache[topArtist.coverKey] || FALLBACK_ART_SVG) : '/logo.svg';
+    const trackCover = topTrack ? (artCache[topTrack.coverKey] || FALLBACK_ART_SVG) : '/logo.png';
+    const artistCover = topArtist ? (artCache[topArtist.coverKey] || FALLBACK_ART_SVG) : '/logo.png';
 
     if (slide === 0) {
         body.innerHTML = `
@@ -13845,7 +14367,7 @@ function renderWrappedSlide(index) {
                 </div>
 
                 <button type="button" class="btn btn-brand rounded-pill px-4 py-2 fw-semibold" style="font-size: 0.86rem;" onclick="nextWrappedSlide()">
-                    Comenzar mi viaje <i class="fa-solid fa-arrow-right ms-1"></i>
+                    Comenzar mi viaje
                 </button>
             </div>
         `;
@@ -13975,7 +14497,7 @@ function renderWrappedSlide(index) {
                 <div class="wrapped-share-frame mb-3" id="wrapped-share-card">
                     <div class="d-flex align-items-center justify-content-between mb-1.5">
                         <div class="d-flex align-items-center gap-2">
-                            <img src="/logo.svg" alt="TuneTracker" style="width: 18px; height: 18px;">
+                            <img src="/logo.png" alt="TuneTracker" style="width: 18px; height: 18px;">
                             <span class="fw-bold text-white" style="font-size: 0.82rem;">TuneTracker</span>
                         </div>
                         <span class="badge rounded-pill" style="background: rgba(168,85,247,0.22); color: #e9d5ff; border: 1px solid rgba(192,132,252,0.4); font-size: 0.62rem;">WRAPPED ${escapeHtml(data.year)}</span>
@@ -14101,7 +14623,7 @@ async function downloadWrappedShareCard() {
         : document.getElementById('wrapped-share-artist-img')?.src;
 
     const [logoImg, artistImg, ...albumImgs] = await Promise.all([
-        loadCanvasImage('/logo.svg'),
+        loadCanvasImage('/logo.png'),
         loadCanvasImage(artistUrl),
         ...data.albums.slice(0, 5).map((al, i) => loadCanvasImage(artCache[al.coverKey] || document.getElementById(`wrapped-share-album-${i}`)?.src))
     ]);
