@@ -7,6 +7,7 @@ app.use(express.json({ limit: '2mb' }));
 
 const SUPABASE_URL = process.env.SUPABASE_PROJECT_URL || 'https://znbihwazambtwjwizmsn.supabase.co';
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const SUPABASE_ANON_FALLBACK = process.env.SUPABASE_ANON_KEY || 'sb_publishable_C7JjbD4TMFzBGysYO835GQ_s1rRzvm-';
 const OWNER_USER_ID = process.env.LASTFM_OWNER_USER || 'Vrak_23';
 const LASTFM_API_KEY = process.env.LASTFM_API_KEY || '82a251af624ca33e3d59215313af74c2';
 const LASTFM_SHARED_SECRET = process.env.LASTFM_SHARED_SECRET;
@@ -1032,6 +1033,195 @@ app.post('/api/import-listens', async (req, res) => {
         });
     } catch (err) {
         console.error('Error en /api/import-listens:', err.message);
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+// ============================================================================
+// CURADOR DE PLAYLISTS SEMESTRALES (Borradores por ciclo + Molva)
+// ============================================================================
+
+async function supabaseCuratorFetch(path, options = {}) {
+    const apiKey = SUPABASE_SERVICE_KEY || SUPABASE_ANON_FALLBACK;
+    const headers = {
+        apikey: apiKey,
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        ...(options.headers || {})
+    };
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+        ...options,
+        headers
+    });
+    if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`Supabase curator error (${res.status}): ${errText}`);
+    }
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
+}
+
+function extractDraftsMapFromProfileState(state) {
+    const drafts = {};
+    if (state?.curatorDrafts && typeof state.curatorDrafts === 'object') {
+        Object.values(state.curatorDrafts).forEach(d => {
+            if (d && typeof d === 'object' && d.cycleKey) {
+                drafts[d.cycleKey] = d;
+            }
+        });
+    }
+    if (state?.curatorDraft && typeof state.curatorDraft === 'object' && state.curatorDraft.cycleKey) {
+        const d = state.curatorDraft;
+        const prev = drafts[d.cycleKey];
+        if (!prev || (Date.parse(d.updatedAt || '') || 0) >= (Date.parse(prev.updatedAt || '') || 0)) {
+            drafts[d.cycleKey] = d;
+        }
+    }
+    return drafts;
+}
+
+app.get('/api/curator/state', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+        const [curatorRows, profileRows] = await Promise.all([
+            supabaseCuratorFetch('spotitracker_curator?select=id,cycle_year,cycle_half,target_count,selected_tracks,settings,updated_at'),
+            supabaseCuratorFetch('spotitracker_profile?id=eq.default&select=state&limit=1')
+        ]);
+        const profileState = Array.isArray(profileRows) ? (profileRows[0]?.state || {}) : {};
+        const drafts = extractDraftsMapFromProfileState(profileState);
+        return res.json({
+            ok: true,
+            playlists: Array.isArray(curatorRows) ? curatorRows : [],
+            drafts
+        });
+    } catch (err) {
+        console.error('Error en GET /api/curator/state:', err.message);
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+app.post('/api/curator/drafts', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+        const draft = req.body?.draft;
+        const cycleKey = String(req.body?.cycleKey || draft?.cycleKey || '').trim();
+        if (!cycleKey || !draft || typeof draft !== 'object') {
+            return res.status(400).json({ ok: false, error: 'cycleKey y draft son requeridos.' });
+        }
+
+        const profileRows = await supabaseCuratorFetch('spotitracker_profile?id=eq.default&select=state&limit=1');
+        const currentState = (Array.isArray(profileRows) && profileRows[0]?.state && typeof profileRows[0].state === 'object')
+            ? { ...profileRows[0].state }
+            : {};
+
+        const drafts = extractDraftsMapFromProfileState(currentState);
+        drafts[cycleKey] = { ...draft, cycleKey, updatedAt: draft.updatedAt || new Date().toISOString() };
+        currentState.curatorDrafts = drafts;
+        delete currentState.curatorDraft;
+
+        await supabaseCuratorFetch('spotitracker_profile', {
+            method: 'POST',
+            headers: { Prefer: 'resolution=merge-duplicates' },
+            body: JSON.stringify({
+                id: 'default',
+                user_id: OWNER_USER_ID,
+                state: currentState,
+                updated_at: new Date().toISOString()
+            })
+        });
+
+        return res.json({ ok: true, cycleKey, draft: drafts[cycleKey], drafts });
+    } catch (err) {
+        console.error('Error en POST /api/curator/drafts:', err.message);
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+app.delete('/api/curator/drafts/:cycleKey', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+        const cycleKey = String(req.params.cycleKey || '').trim();
+        if (!cycleKey) {
+            return res.status(400).json({ ok: false, error: 'cycleKey requerido.' });
+        }
+
+        const profileRows = await supabaseCuratorFetch('spotitracker_profile?id=eq.default&select=state&limit=1');
+        const currentState = (Array.isArray(profileRows) && profileRows[0]?.state && typeof profileRows[0].state === 'object')
+            ? { ...profileRows[0].state }
+            : {};
+
+        const drafts = extractDraftsMapFromProfileState(currentState);
+        delete drafts[cycleKey];
+        currentState.curatorDrafts = drafts;
+        if (currentState.curatorDraft?.cycleKey === cycleKey) {
+            delete currentState.curatorDraft;
+        }
+
+        await supabaseCuratorFetch('spotitracker_profile', {
+            method: 'POST',
+            headers: { Prefer: 'resolution=merge-duplicates' },
+            body: JSON.stringify({
+                id: 'default',
+                user_id: OWNER_USER_ID,
+                state: currentState,
+                updated_at: new Date().toISOString()
+            })
+        });
+
+        return res.json({ ok: true, cycleKey, drafts });
+    } catch (err) {
+        console.error('Error en DELETE /api/curator/drafts:', err.message);
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+app.post('/api/curator/molva', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+        const cycleYear = String(req.body?.cycle_year || '').trim();
+        const cycleHalf = String(req.body?.cycle_half || '').trim();
+        const selectedTracks = Array.isArray(req.body?.selected_tracks) ? req.body.selected_tracks : [];
+        if (!cycleYear || !cycleHalf || selectedTracks.length === 0) {
+            return res.status(400).json({ ok: false, error: 'cycle_year, cycle_half y selected_tracks son requeridos.' });
+        }
+
+        const rowId = `cycle-${cycleYear}-${cycleHalf}`;
+        let existingMolvaSettings = null;
+        try {
+            const existingRows = await supabaseCuratorFetch(`spotitracker_curator?id=eq.${encodeURIComponent(rowId)}&select=settings&limit=1`);
+            if (Array.isArray(existingRows) && existingRows[0]?.settings?.molva) {
+                existingMolvaSettings = existingRows[0].settings.molva;
+            }
+        } catch {}
+
+        const incomingSettings = (req.body?.settings && typeof req.body.settings === 'object') ? req.body.settings : {};
+        const mergedSettings = {
+            ...incomingSettings,
+            ...(existingMolvaSettings && !incomingSettings.molva ? { molva: existingMolvaSettings } : {})
+        };
+
+        const payload = {
+            id: rowId,
+            user_id: OWNER_USER_ID,
+            cycle_year: cycleYear,
+            cycle_half: cycleHalf,
+            target_count: parseInt(req.body?.target_count || '25', 10) || 25,
+            selected_tracks: selectedTracks,
+            honorable_mentions: Array.isArray(req.body?.honorable_mentions) ? req.body.honorable_mentions : [],
+            year_favorites: Array.isArray(req.body?.year_favorites) ? req.body.year_favorites : [],
+            settings: mergedSettings,
+            updated_at: new Date().toISOString()
+        };
+
+        await supabaseCuratorFetch('spotitracker_curator', {
+            method: 'POST',
+            headers: { Prefer: 'resolution=merge-duplicates' },
+            body: JSON.stringify(payload)
+        });
+
+        return res.json({ ok: true, id: rowId, playlist: payload });
+    } catch (err) {
+        console.error('Error en POST /api/curator/molva:', err.message);
         return res.status(500).json({ ok: false, error: err.message });
     }
 });

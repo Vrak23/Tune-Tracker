@@ -1618,6 +1618,65 @@ body.modal-open {
     flex-wrap: wrap;
     gap: 8px;
 }
+.curator-cycles-panel {
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 10px 14px;
+}
+.curator-cycles-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.curator-cycle-chip {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    color: #94a3b8;
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.curator-cycle-chip:hover {
+    border-color: rgba(168, 85, 247, 0.45);
+    color: #ffffff;
+}
+.curator-cycle-chip.is-molva {
+    background: rgba(16, 185, 129, 0.10);
+    border-color: rgba(16, 185, 129, 0.30);
+    color: #6ee7b7;
+}
+.curator-cycle-chip.is-draft {
+    background: rgba(245, 158, 11, 0.10);
+    border-color: rgba(245, 158, 11, 0.32);
+    color: #fcd34d;
+}
+.curator-cycle-chip.is-active {
+    border-color: #a855f7 !important;
+    background: rgba(168, 85, 247, 0.22) !important;
+    color: #ffffff !important;
+    box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.4);
+}
+.curator-badge-draft {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-size: 0.64rem;
+    font-weight: 500;
+    color: #fcd34d !important;
+    background: rgba(245, 158, 11, 0.12) !important;
+    border: 1px solid rgba(245, 158, 11, 0.32) !important;
+    white-space: nowrap;
+    line-height: 1.4;
+}
     
 /* Bottom Navigation Bar & Views Navigation */
 body.with-bottom-nav {

@@ -1430,6 +1430,7 @@ const curatorBenchSearch = document.getElementById('curator-bench-search');
 const curatorBtnCopy = document.getElementById('curator-btn-copy');
 const curatorBtnClear = document.getElementById('curator-btn-clear');
 const curatorBtnSaveDraft = document.getElementById('curator-btn-save-draft');
+const curatorBtnDeleteDraft = document.getElementById('curator-btn-delete-draft');
 const curatorDraftAutosave = document.getElementById('curator-draft-autosave');
 const curatorDraftStatus = document.getElementById('curator-draft-status');
 
@@ -7737,6 +7738,7 @@ async function renderTrophiesBadgesTab(db) {
 // CURADOR DE PLAYLISTS SEMESTRALES
 // ----------------------------------------------------
 const CURATOR_DRAFT_STORAGE_KEY = 'tunetracker_curator_draft_v1';
+const CURATOR_DRAFTS_STORAGE_KEY = 'tunetracker_curator_drafts_v2';
 const CURATOR_DRAFT_AUTOSAVE_KEY = 'tunetracker_curator_draft_autosave';
 
 let curatorSelectedTracks = [];
@@ -7759,48 +7761,87 @@ let curatorCurrentCycleInfo = {
     cycleStart: ''
 };
 
-function readLocalCuratorDraft() {
-    try {
-        const raw = localStorage.getItem(CURATOR_DRAFT_STORAGE_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        return parsed && typeof parsed === 'object' ? parsed : null;
-    } catch {
-        return null;
-    }
+function mergeCuratorDraftMaps(mapA, mapB) {
+    const merged = {};
+    const addEntry = (draft) => {
+        if (!draft || typeof draft !== 'object' || !draft.cycleKey) return;
+        const existing = merged[draft.cycleKey];
+        if (!existing) {
+            merged[draft.cycleKey] = draft;
+            return;
+        }
+        const newTime = Date.parse(draft.updatedAt || '') || 0;
+        const oldTime = Date.parse(existing.updatedAt || '') || 0;
+        if (newTime >= oldTime) {
+            merged[draft.cycleKey] = draft;
+        }
+    };
+    if (mapA && typeof mapA === 'object') Object.values(mapA).forEach(addEntry);
+    if (mapB && typeof mapB === 'object') Object.values(mapB).forEach(addEntry);
+    return merged;
 }
 
-function writeLocalCuratorDraft(draft) {
+function readLocalCuratorDrafts() {
+    let map = {};
     try {
-        if (!draft) {
-            localStorage.removeItem(CURATOR_DRAFT_STORAGE_KEY);
+        const rawMap = localStorage.getItem(CURATOR_DRAFTS_STORAGE_KEY);
+        if (rawMap) {
+            const parsed = JSON.parse(rawMap);
+            if (parsed && typeof parsed === 'object') map = parsed;
+        }
+    } catch {}
+    // Migración automática desde borrador único legacy (v1)
+    try {
+        const rawLegacy = localStorage.getItem(CURATOR_DRAFT_STORAGE_KEY);
+        if (rawLegacy) {
+            const legacy = JSON.parse(rawLegacy);
+            if (legacy && typeof legacy === 'object' && legacy.cycleKey) {
+                map = mergeCuratorDraftMaps(map, { [legacy.cycleKey]: legacy });
+            }
+        }
+    } catch {}
+    return map;
+}
+
+function writeLocalCuratorDrafts(draftsMap) {
+    try {
+        if (!draftsMap || Object.keys(draftsMap).length === 0) {
+            localStorage.removeItem(CURATOR_DRAFTS_STORAGE_KEY);
         } else {
-            localStorage.setItem(CURATOR_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+            localStorage.setItem(CURATOR_DRAFTS_STORAGE_KEY, JSON.stringify(draftsMap));
         }
     } catch {}
 }
 
-function getSavedCuratorDraft() {
-    const profileDraft = getProfileState()?.curatorDraft || null;
-    const localDraft = readLocalCuratorDraft();
-    if (!profileDraft) return localDraft;
-    if (!localDraft) return profileDraft;
-    const pTime = Date.parse(profileDraft.updatedAt || '') || 0;
-    const lTime = Date.parse(localDraft.updatedAt || '') || 0;
-    return pTime >= lTime ? profileDraft : localDraft;
+function getAllSavedCuratorDrafts() {
+    const st = getProfileState();
+    let profileDrafts = (st?.curatorDrafts && typeof st.curatorDrafts === 'object') ? st.curatorDrafts : {};
+    if (st?.curatorDraft && st.curatorDraft.cycleKey) {
+        profileDrafts = mergeCuratorDraftMaps(profileDrafts, { [st.curatorDraft.cycleKey]: st.curatorDraft });
+    }
+    const localDrafts = readLocalCuratorDrafts();
+    return mergeCuratorDraftMaps(profileDrafts, localDrafts);
+}
+
+function getSavedCuratorDraft(year = '', half = '') {
+    const y = year || curatorCurrentCycleInfo.year || curatorYear?.value || '';
+    const h = half || curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    if (!y || !h) return null;
+    const cycleKey = `${y}-${h}`;
+    const all = getAllSavedCuratorDrafts();
+    return all[cycleKey] || null;
 }
 
 function updateCuratorDraftStatusUI() {
     const badgeEl = curatorDraftStatus || document.getElementById('curator-draft-status');
     const saveBtn = curatorBtnSaveDraft || document.getElementById('curator-btn-save-draft');
+    const deleteBtn = curatorBtnDeleteDraft || document.getElementById('curator-btn-delete-draft');
     const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
     const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
-    const cycleKey = year && half ? `${year}-${half}` : '';
-    const savedDraft = getSavedCuratorDraft();
+    const savedDraft = getSavedCuratorDraft(year, half);
+    const hasSavedEntry = Boolean(savedDraft);
     const hasSavedForCycle = Boolean(
-        cycleKey &&
         savedDraft &&
-        savedDraft.cycleKey === cycleKey &&
         Array.isArray(savedDraft.tracks) &&
         savedDraft.tracks.length > 0
     );
@@ -7838,13 +7879,17 @@ function updateCuratorDraftStatusUI() {
             saveBtn.classList.remove('btn-outline-secondary');
         }
     }
+
+    if (deleteBtn) {
+        deleteBtn.disabled = curatorDraftSaving;
+        deleteBtn.classList.toggle('d-none', !hasSavedEntry);
+    }
 }
 
 function applySavedDraftForCycle(year, half) {
     if (!year || !half) return false;
-    const cycleKey = `${year}-${half}`;
-    const draft = getSavedCuratorDraft();
-    if (!draft || draft.cycleKey !== cycleKey) {
+    const draft = getSavedCuratorDraft(year, half);
+    if (!draft) {
         curatorDraftDirty = false;
         curatorDraftErrorMsg = '';
         updateCuratorDraftStatusUI();
@@ -7878,8 +7923,9 @@ async function saveCuratorDraft({ silent = false } = {}) {
     }
     if (curatorDraftSaving) return false;
 
+    const cycleKey = `${year}-${half}`;
     const draft = {
-        cycleKey: `${year}-${half}`,
+        cycleKey,
         year: String(year),
         half: String(half),
         playlistName: (curatorPlaylistName?.value || '').trim(),
@@ -7894,33 +7940,117 @@ async function saveCuratorDraft({ silent = false } = {}) {
         curatorDraftErrorMsg = '';
         updateCuratorDraftStatusUI();
 
-        writeLocalCuratorDraft(draft);
+        const nextDraftsMap = { ...getAllSavedCuratorDrafts(), [cycleKey]: draft };
+        writeLocalCuratorDrafts(nextDraftsMap);
+
         const st = getProfileState();
-        st.curatorDraft = draft;
+        st.curatorDrafts = nextDraftsMap;
+        delete st.curatorDraft;
         st.streamOverrides = getCustomStreamOverrides();
         localStorage.setItem(PROFILE_KEY, JSON.stringify(st));
 
-        const syncedToSupabase = await pushProfileToCloud();
+        let syncedToSupabase = false;
+        try {
+            const apiRes = await fetch('/api/curator/drafts', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cycleKey, draft })
+            });
+            syncedToSupabase = Boolean(apiRes && apiRes.ok);
+        } catch {}
+        if (!syncedToSupabase) {
+            syncedToSupabase = await pushProfileToCloud();
+        }
+
         curatorDraftDirty = !syncedToSupabase;
         if (!syncedToSupabase) {
-            curatorDraftErrorMsg = 'Guardado local (sin conexión a Supabase)';
+            curatorDraftErrorMsg = 'Guardado local (sin conexión)';
         }
 
         if (!silent && typeof showEngagementToast === 'function') {
             if (syncedToSupabase) {
                 const count = draft.tracks.length;
                 const desc = count > 0
-                    ? `Se guardaron ${count} canciones en tu borrador (${year} · ${half === '1' ? '1ra' : '2da'} Mitad) sin modificar Molva.`
+                    ? `Se guardaron ${count} canciones en tu borrador (${year} · ${half === '1' ? '1ra' : '2da'} Mitad) sin afectar otros ciclos ni Molva.`
                     : `Borrador de ${year} · ${half === '1' ? '1ra' : '2da'} Mitad limpiado en Supabase.`;
                 showEngagementToast('<i class="fa-regular fa-floppy-disk text-success"></i>', 'Borrador Guardado', desc);
             } else {
                 showEngagementToast('<i class="fa-solid fa-triangle-exclamation text-warning"></i>', 'Guardado solo local', 'No se pudo sincronizar con Supabase en este momento.');
             }
         }
+        renderCuratorCyclesOverview();
         return syncedToSupabase;
     } catch (e) {
         console.warn('Error guardando borrador del curador:', e);
         curatorDraftErrorMsg = 'Error al guardar';
+        return false;
+    } finally {
+        curatorDraftSaving = false;
+        updateCuratorDraftStatusUI();
+    }
+}
+
+async function deleteCuratorDraft() {
+    const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
+    const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    if (!year || !half) return false;
+    const cycleKey = `${year}-${half}`;
+    const saved = getSavedCuratorDraft(year, half);
+    if (!saved) return false;
+
+    const halfLabel = half === '1' ? '1ra Mitad' : '2da Mitad';
+    if (!confirm(`¿Eliminar permanentemente el borrador guardado de ${year} · ${halfLabel}?\n\nEsto no afecta Molva ni los demás semestres.`)) {
+        return false;
+    }
+
+    try {
+        curatorDraftSaving = true;
+        curatorDraftErrorMsg = '';
+        updateCuratorDraftStatusUI();
+
+        const nextDraftsMap = { ...getAllSavedCuratorDrafts() };
+        delete nextDraftsMap[cycleKey];
+        writeLocalCuratorDrafts(nextDraftsMap);
+
+        try {
+            const rawLegacy = localStorage.getItem(CURATOR_DRAFT_STORAGE_KEY);
+            if (rawLegacy) {
+                const legacy = JSON.parse(rawLegacy);
+                if (legacy?.cycleKey === cycleKey) {
+                    localStorage.removeItem(CURATOR_DRAFT_STORAGE_KEY);
+                }
+            }
+        } catch {}
+
+        const st = getProfileState();
+        st.curatorDrafts = nextDraftsMap;
+        delete st.curatorDraft;
+        st.streamOverrides = getCustomStreamOverrides();
+        localStorage.setItem(PROFILE_KEY, JSON.stringify(st));
+
+        let synced = false;
+        try {
+            const res = await fetch(`/api/curator/drafts/${encodeURIComponent(cycleKey)}`, { method: 'DELETE' });
+            synced = Boolean(res && res.ok);
+        } catch {}
+        if (!synced) {
+            synced = await pushProfileToCloud();
+        }
+
+        curatorSelectedTracks = [];
+        curatorDraftDirty = false;
+        curatorDraftErrorMsg = '';
+        if (curatorPlaylistName) curatorPlaylistName.value = '';
+        updateCuratorDefaultNameSuggestion();
+
+        await loadCuratorCandidates(false, false);
+
+        if (typeof showEngagementToast === 'function') {
+            showEngagementToast('<i class="fa-regular fa-trash-can text-danger"></i>', 'Borrador Eliminado', `Se eliminó el borrador de ${year} · ${halfLabel}.`);
+        }
+        return true;
+    } catch (e) {
+        console.warn('Error eliminando borrador:', e);
         return false;
     } finally {
         curatorDraftSaving = false;
@@ -7942,24 +8072,51 @@ function markCuratorDraftChanged() {
 
 async function loadUsedPlaylistTracksFromSupabase(force = false) {
     if (curatorSavedPlaylistsLoaded && !force) return curatorSavedPlaylists;
+    let loadedViaApi = false;
     try {
-        const res = await fetch(`${SUPABASE_REST_URL}?select=id,cycle_year,cycle_half,selected_tracks,settings`, {
-            headers: {
-                'apikey': SUPABASE_ANON_KEY,
-                'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
-            }
-        });
-        if (res.ok) {
-            const rows = await res.json();
-            curatorSavedPlaylists = Array.isArray(rows) ? rows : [];
-            curatorSavedPlaylistsLoaded = true;
-            const defaultRow = curatorSavedPlaylists.find(r => r.id === 'default');
-            if (defaultRow?.settings?.molva) {
-                curatorDefaultMolvaSettings = defaultRow.settings.molva;
+        const apiRes = await fetch('/api/curator/state', { cache: 'no-store' });
+        if (apiRes.ok) {
+            const payload = await apiRes.json();
+            if (payload?.ok) {
+                curatorSavedPlaylists = Array.isArray(payload.playlists) ? payload.playlists : [];
+                curatorSavedPlaylistsLoaded = true;
+                loadedViaApi = true;
+
+                if (payload.drafts && typeof payload.drafts === 'object' && Object.keys(payload.drafts).length > 0) {
+                    const merged = mergeCuratorDraftMaps(getAllSavedCuratorDrafts(), payload.drafts);
+                    writeLocalCuratorDrafts(merged);
+                    const st = getProfileState();
+                    st.curatorDrafts = merged;
+                    delete st.curatorDraft;
+                    try {
+                        localStorage.setItem(PROFILE_KEY, JSON.stringify(st));
+                    } catch {}
+                }
             }
         }
-    } catch (e) {
-        console.warn('No se pudieron cargar playlists previas de Supabase:', e);
+    } catch {}
+
+    if (!loadedViaApi) {
+        try {
+            const res = await fetch(`${SUPABASE_REST_URL}?select=id,cycle_year,cycle_half,selected_tracks,settings`, {
+                headers: {
+                    'apikey': SUPABASE_ANON_KEY,
+                    'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
+                }
+            });
+            if (res.ok) {
+                const rows = await res.json();
+                curatorSavedPlaylists = Array.isArray(rows) ? rows : [];
+                curatorSavedPlaylistsLoaded = true;
+            }
+        } catch (e) {
+            console.warn('No se pudieron cargar playlists previas de Supabase:', e);
+        }
+    }
+
+    const defaultRow = curatorSavedPlaylists.find(r => r.id === 'default');
+    if (defaultRow?.settings?.molva) {
+        curatorDefaultMolvaSettings = defaultRow.settings.molva;
     }
     return curatorSavedPlaylists;
 }
@@ -7968,7 +8125,9 @@ function getUsedTracksFromSavedPlaylists(currentYear, currentHalf) {
     const usedByKey = new Map();
     const usedByUri = new Map();
     let checkedPlaylistsCount = 0;
+    const currentCycleKey = currentYear && currentHalf ? `${currentYear}-${currentHalf}` : '';
 
+    // 1. Playlists publicadas en Molva / spotitracker_curator
     (curatorSavedPlaylists || []).forEach(row => {
         if (!row || !Array.isArray(row.selected_tracks) || row.selected_tracks.length === 0) return;
         const isSameCycle = Boolean(
@@ -7983,6 +8142,7 @@ function getUsedTracksFromSavedPlaylists(currentYear, currentHalf) {
 
         checkedPlaylistsCount++;
         const playlistName = (row.settings?.playlist_name || row.id || 'Playlist').trim();
+        const entry = { label: playlistName, type: 'molva' };
 
         row.selected_tracks.forEach(t => {
             if (!t) return;
@@ -7990,11 +8150,34 @@ function getUsedTracksFromSavedPlaylists(currentYear, currentHalf) {
             const tArtist = t.artist || t.artistName || '';
             const k = `${normalizeKey(tName)}:::${normalizeKey(tArtist)}`;
             if (tName && !usedByKey.has(k)) {
-                usedByKey.set(k, playlistName);
+                usedByKey.set(k, entry);
             }
             const uri = t.uri || (t.spotify_track_id ? `spotify:track:${t.spotify_track_id}` : '');
             if (uri && !usedByUri.has(uri)) {
-                usedByUri.set(uri, playlistName);
+                usedByUri.set(uri, entry);
+            }
+        });
+    });
+
+    // 2. Borradores guardados de OTROS semestres (para no repetir canciones antes de publicar a Molva)
+    const allDrafts = getAllSavedCuratorDrafts();
+    Object.values(allDrafts).forEach(draft => {
+        if (!draft || !draft.cycleKey || draft.cycleKey === currentCycleKey) return;
+        if (!Array.isArray(draft.tracks) || draft.tracks.length === 0) return;
+        const draftLabel = `${draft.year}-${draft.half}`;
+        const entry = { label: draftLabel, type: 'draft' };
+
+        draft.tracks.forEach(t => {
+            if (!t) return;
+            const tName = t.name || t.track || t.title || '';
+            const tArtist = t.artist || t.artistName || '';
+            const k = `${normalizeKey(tName)}:::${normalizeKey(tArtist)}`;
+            if (tName && !usedByKey.has(k)) {
+                usedByKey.set(k, entry);
+            }
+            const uri = t.uri || (t.spotify_track_id ? `spotify:track:${t.spotify_track_id}` : '');
+            if (uri && !usedByUri.has(uri)) {
+                usedByUri.set(uri, entry);
             }
         });
     });
@@ -8154,6 +8337,7 @@ function handleCuratorCycleSelectorChange(isYearChange) {
     curatorShowAllCandidates = false;
     if (!applySavedDraftForCycle(newYear, newHalf)) {
         curatorSelectedTracks = [];
+        if (curatorPlaylistName) curatorPlaylistName.value = '';
         updateCuratorDefaultNameSuggestion();
     }
     loadCuratorCandidates(false, curatorSelectedTracks.length > 0);
@@ -8181,6 +8365,9 @@ function initCuratorEvents() {
     }
     if (curatorBtnSaveDraft) {
         curatorBtnSaveDraft.addEventListener('click', () => saveCuratorDraft({ silent: false }));
+    }
+    if (curatorBtnDeleteDraft) {
+        curatorBtnDeleteDraft.addEventListener('click', () => deleteCuratorDraft());
     }
     if (curatorDraftAutosave) {
         curatorDraftAutosave.checked = curatorDraftAutoSave;
@@ -8399,8 +8586,10 @@ async function loadCuratorCandidates(autoSelect = true, preserveSelected = false
         }
 
         if (periodPlays > 0) {
-            const usedInPlaylistName = usedByKey.get(trackKey) || (t.uri ? usedByUri.get(t.uri) : '') || '';
-            const isUsedInPlaylist = Boolean(usedInPlaylistName);
+            const usedEntry = usedByKey.get(trackKey) || (t.uri ? usedByUri.get(t.uri) : null) || null;
+            const usedInPlaylistName = usedEntry ? usedEntry.label : '';
+            const usedInType = usedEntry ? usedEntry.type : '';
+            const isUsedInPlaylist = Boolean(usedEntry);
             const firstDate = t.first || '';
             const firstMs = firstDate
                 ? Date.parse(firstDate.length === 10 ? `${firstDate}T00:00:00` : firstDate)
@@ -8416,6 +8605,7 @@ async function loadCuratorCandidates(autoSelect = true, preserveSelected = false
                 first: t.first,
                 isUsedInPlaylist,
                 usedInPlaylistName,
+                usedInType,
                 isFromPastStage,
                 isPastYear: isUsedInPlaylist,
                 isSurgeOrPeak: false,
@@ -8430,8 +8620,10 @@ async function loadCuratorCandidates(autoSelect = true, preserveSelected = false
         const meta = deltaMetaMap.get(k);
         if (!meta) continue;
 
-        const usedInPlaylistName = usedByKey.get(k) || '';
-        const isUsedInPlaylist = Boolean(usedInPlaylistName);
+        const usedEntry = usedByKey.get(k) || null;
+        const usedInPlaylistName = usedEntry ? usedEntry.label : '';
+        const usedInType = usedEntry ? usedEntry.type : '';
+        const isUsedInPlaylist = Boolean(usedEntry);
 
         allCandidates.push({
             name: meta.name,
@@ -8442,6 +8634,7 @@ async function loadCuratorCandidates(autoSelect = true, preserveSelected = false
             first: meta.first,
             isUsedInPlaylist,
             usedInPlaylistName,
+            usedInType,
             isFromPastStage: false,
             isPastYear: isUsedInPlaylist,
             isSurgeOrPeak: false,
@@ -8853,6 +9046,102 @@ function renderCuratorUpcomingPanel() {
     }
 }
 
+let curatorCyclesCollapsed = false;
+
+window.toggleCuratorCyclesOverview = function() {
+    curatorCyclesCollapsed = !curatorCyclesCollapsed;
+    const bodyEl = document.getElementById('curator-cycles-body');
+    const btnEl = document.getElementById('curator-cycles-toggle');
+    if (bodyEl) bodyEl.classList.toggle('d-none', curatorCyclesCollapsed);
+    if (btnEl) btnEl.textContent = curatorCyclesCollapsed ? 'Mostrar' : 'Ocultar';
+};
+
+window.selectCuratorCycle = function(year, half) {
+    if (!year || !half) return;
+    if (curatorYear) curatorYear.value = String(year);
+    if (curatorHalf) curatorHalf.value = String(half);
+    handleCuratorCycleSelectorChange(false);
+};
+
+function renderCuratorCyclesOverview() {
+    const gridEl = document.getElementById('curator-cycles-grid');
+    const summaryEl = document.getElementById('curator-cycles-summary');
+    if (!gridEl) return;
+
+    const upcoming = getUpcomingCuratorCycle();
+    const maxYear = parseInt(upcoming.year, 10);
+    const activeYear = curatorCurrentCycleInfo.year || curatorYear?.value || '';
+    const activeHalf = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    const allDrafts = getAllSavedCuratorDrafts();
+
+    const molvaByCycle = new Map();
+    (curatorSavedPlaylists || []).forEach(row => {
+        if (!row?.cycle_year || !row?.cycle_half) return;
+        const k = `${row.cycle_year}-${row.cycle_half}`;
+        const name = (row.settings?.playlist_name || row.id || 'Molva').trim();
+        const prev = molvaByCycle.get(k) || [];
+        prev.push(name);
+        molvaByCycle.set(k, prev);
+    });
+
+    const cycles = [];
+    for (let y = maxYear; y >= 2019; y--) {
+        for (const h of ['2', '1']) {
+            if (y === maxYear && Number(h) > Number(upcoming.half)) continue;
+            cycles.push({ year: String(y), half: h });
+        }
+    }
+
+    let molvaCount = 0;
+    let draftCount = 0;
+
+    const html = cycles.map(({ year, half }) => {
+        const key = `${year}-${half}`;
+        const isActive = activeYear === year && activeHalf === half;
+        const molvaNames = molvaByCycle.get(key) || [];
+        const draft = allDrafts[key];
+        const hasDraft = Boolean(draft && Array.isArray(draft.tracks) && draft.tracks.length > 0);
+        const isMolva = molvaNames.length > 0;
+
+        if (isMolva) molvaCount++;
+        else if (hasDraft) draftCount++;
+
+        let stateClass = '';
+        let statusTag = '';
+        let titleAttr = `${year} · ${half === '1' ? '1ra Mitad' : '2da Mitad'}`;
+
+        if (isMolva) {
+            stateClass = 'is-molva';
+            statusTag = '<i class="fa-solid fa-check"></i>';
+            titleAttr += ` · En Molva: ${molvaNames.join(', ')}`;
+        } else if (hasDraft) {
+            stateClass = 'is-draft';
+            const target = draft.targetCount || 25;
+            statusTag = `<span>${draft.tracks.length}/${target}</span>`;
+            titleAttr += ` · Borrador guardado (${draft.tracks.length}/${target})`;
+        }
+
+        const isNext = isUpcomingCuratorCycle(year, half);
+        const nextDot = isNext ? '<i class="fa-solid fa-bolt" style="font-size: 0.62rem; color: #c084fc;"></i>' : '';
+
+        return `
+            <button type="button"
+                    class="curator-cycle-chip ${stateClass} ${isActive ? 'is-active' : ''}"
+                    onclick="selectCuratorCycle('${year}', '${half}')"
+                    title="${titleAttr}">
+                ${nextDot}
+                <span>${year}-${half}</span>
+                ${statusTag}
+            </button>
+        `;
+    }).join('');
+
+    gridEl.innerHTML = html;
+    if (summaryEl) {
+        summaryEl.textContent = `${molvaCount} en Molva · ${draftCount} con borrador`;
+    }
+}
+
 function renderCuratorView() {
     if (curatorPeriodBadge) {
         curatorPeriodBadge.innerHTML = `<i class="fa-regular fa-clock me-1"></i> ${curatorCurrentCycleInfo.periodStr}`;
@@ -8880,6 +9169,7 @@ function renderCuratorView() {
 
     if (curatorSelectedNum) curatorSelectedNum.textContent = selectedCount;
 
+    renderCuratorCyclesOverview();
     renderCuratorUpcomingPanel();
     renderCuratorSelectedList();
     renderCuratorBenchList();
@@ -8967,7 +9257,7 @@ function renderCuratorSelectedList() {
                     <div class="curator-track-title" title="${trackName}">${trackName}</div>
                     <div class="d-flex align-items-center gap-1.5 flex-wrap">
                         <span class="curator-track-artist" title="${trackArtist}">${trackArtist}</span>
-                        ${t.isUsedInPlaylist ? `<span class="curator-badge-past" title="Ya pertenece a: ${t.usedInPlaylistName}">En: ${t.usedInPlaylistName}</span>` : ''}
+                        ${t.isUsedInPlaylist ? (t.usedInType === 'draft' ? `<span class="curator-badge-draft" title="En borrador de: ${t.usedInPlaylistName}">Borrador: ${t.usedInPlaylistName}</span>` : `<span class="curator-badge-past" title="Ya pertenece a: ${t.usedInPlaylistName}">En: ${t.usedInPlaylistName}</span>`) : ''}
                     </div>
                 </div>
                 <div class="d-flex align-items-center gap-1.5 flex-shrink-0 ms-auto">
@@ -9045,8 +9335,8 @@ function renderCuratorBenchList() {
                 if ((t.name || '').toLowerCase().includes(query) ||
                     (t.artist || '').toLowerCase().includes(query) ||
                     (t.album || '').toLowerCase().includes(query)) {
-                    const usedName = usedByKey.get(k) || (t.uri ? usedByUri.get(t.uri) : '') || '';
-                    if (excludePast && usedName) continue;
+                    const usedEntry = usedByKey.get(k) || (t.uri ? usedByUri.get(t.uri) : null) || null;
+                    if (excludePast && usedEntry) continue;
                     catalogMatches.push({
                         name: t.name,
                         artist: t.artist,
@@ -9054,9 +9344,10 @@ function renderCuratorBenchList() {
                         uri: t.uri,
                         plays: t.plays || 0,
                         first: t.first,
-                        isUsedInPlaylist: Boolean(usedName),
-                        usedInPlaylistName: usedName,
-                        isPastYear: Boolean(usedName),
+                        isUsedInPlaylist: Boolean(usedEntry),
+                        usedInPlaylistName: usedEntry ? usedEntry.label : '',
+                        usedInType: usedEntry ? usedEntry.type : '',
+                        isPastYear: Boolean(usedEntry),
                         isSurgeOrPeak: false,
                         fromFullCatalog: true
                     });
@@ -9138,7 +9429,7 @@ function renderCuratorBenchList() {
                     <div class="curator-track-title" title="${trackName}">${trackName}</div>
                     <div class="d-flex align-items-center gap-1 flex-wrap">
                         <span class="curator-track-artist" title="${trackArtist}">${trackArtist}</span>
-                        ${t.isUsedInPlaylist ? `<span class="curator-badge-past" title="Ya está en la playlist: ${t.usedInPlaylistName}">En: ${t.usedInPlaylistName}</span>` : (t.fromFullCatalog ? '<span class="curator-badge-past" title="Canción de tu catálogo completo">Catálogo Total</span>' : (t.isFromPastStage ? '<span class="curator-badge-past" title="De etapa anterior, sin usar en playlists">Elegible</span>' : ''))}
+                        ${t.isUsedInPlaylist ? (t.usedInType === 'draft' ? `<span class="curator-badge-draft" title="En borrador del ciclo ${t.usedInPlaylistName}">Borrador: ${t.usedInPlaylistName}</span>` : `<span class="curator-badge-past" title="Ya está en la playlist: ${t.usedInPlaylistName}">En: ${t.usedInPlaylistName}</span>`) : (t.fromFullCatalog ? '<span class="curator-badge-past" title="Canción de tu catálogo completo">Catálogo Total</span>' : (t.isFromPastStage ? '<span class="curator-badge-past" title="De etapa anterior, sin usar en playlists">Elegible</span>' : ''))}
                     </div>
                 </div>
                 <div class="d-flex align-items-center gap-1.5 flex-shrink-0 ms-auto">
@@ -9520,11 +9811,15 @@ async function saveToCloudDatabase(isSilent = false, customName = '') {
         localStorage.setItem('curator_playlist_name', playlistName);
         if (curatorPlaylistName && !curatorPlaylistName.value) curatorPlaylistName.value = playlistName;
 
+        const cycleYear = curatorCurrentCycleInfo.year || (curatorYear?.value || '');
+        const cycleHalf = curatorCurrentCycleInfo.half || (curatorHalf?.value || '');
+        const rowId = cycleYear && cycleHalf ? `cycle-${cycleYear}-${cycleHalf}` : 'default';
+
         const payload = {
-            id: 'default',
+            id: rowId,
             user_id: 'Vrak_23',
-            cycle_year: curatorCurrentCycleInfo.year || (curatorYear?.value || ''),
-            cycle_half: curatorCurrentCycleInfo.half || (curatorHalf?.value || ''),
+            cycle_year: cycleYear,
+            cycle_half: cycleHalf,
             target_count: parseInt(curatorTargetCount?.value || '25', 10),
             selected_tracks: curatorSelectedTracks || [],
             honorable_mentions: window.curatorHonorableTracks || [],
@@ -9537,29 +9832,45 @@ async function saveToCloudDatabase(isSilent = false, customName = '') {
             updated_at: new Date().toISOString()
         };
 
-        const res = await fetch(SUPABASE_REST_URL, {
-            method: 'POST',
-            headers: {
-                'apikey': SUPABASE_ANON_KEY,
-                'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
-                'Content-Type': 'application/json',
-                'Prefer': 'resolution=merge-duplicates'
-            },
-            body: JSON.stringify(payload)
-        });
+        let savedOk = false;
+        let errTxt = '';
+        try {
+            const apiRes = await fetch('/api/curator/molva', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            savedOk = Boolean(apiRes && apiRes.ok);
+            if (!savedOk) errTxt = await apiRes.text();
+        } catch {}
 
-        if (res.ok) {
+        if (!savedOk) {
+            const res = await fetch(SUPABASE_REST_URL, {
+                method: 'POST',
+                headers: {
+                    'apikey': SUPABASE_ANON_KEY,
+                    'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
+                    'Content-Type': 'application/json',
+                    'Prefer': 'resolution=merge-duplicates'
+                },
+                body: JSON.stringify(payload)
+            });
+            savedOk = Boolean(res && res.ok);
+            if (!savedOk) errTxt = await res.text();
+        }
+
+        if (savedOk) {
             const nowIso = new Date().toISOString();
             localStorage.setItem(CLOUD_LAST_SYNC_KEY, nowIso);
-            loadUsedPlaylistTracksFromSupabase(true).catch(() => {});
+            await loadUsedPlaylistTracksFromSupabase(true).catch(() => {});
+            renderCuratorCyclesOverview();
             updateCloudUI('active', 'Nube Sincronizada');
             if (!isSilent) {
-                showCloudAlert(`¡Guardado exitoso en Supabase! "${playlistName}" (${payload.selected_tracks.length} canciones sincronizadas)`, 'success');
-                if (typeof showEngagementToast === 'function') showEngagementToast('<i class="fa-solid fa-cloud-arrow-up text-success"></i>', 'Nube Sincronizada', `Se respaldó "${playlistName}" con ${payload.selected_tracks.length} canciones.`);
+                showCloudAlert(`¡Guardado exitoso en Molva! "${playlistName}" (${payload.selected_tracks.length} canciones sincronizadas)`, 'success');
+                if (typeof showEngagementToast === 'function') showEngagementToast('<i class="fa-solid fa-cloud-arrow-up text-success"></i>', 'Publicado en Molva', `Se guardó "${playlistName}" (${cycleYear}-${cycleHalf}) con ${payload.selected_tracks.length} canciones.`);
             }
             return true;
         } else {
-            const errTxt = await res.text();
             console.error('Error guardando en Supabase:', errTxt);
             if (!isSilent) {
                 showCloudAlert('Error al guardar en Supabase. Revisa la consola.', 'danger');
@@ -10592,6 +10903,12 @@ function getProfileState() {
     } catch (e) {
         s = {};
     }
+    let migratedDrafts = (s.curatorDrafts && typeof s.curatorDrafts === 'object') ? s.curatorDrafts : {};
+    if (s.curatorDraft && s.curatorDraft.cycleKey) {
+        migratedDrafts = mergeCuratorDraftMaps(migratedDrafts, { [s.curatorDraft.cycleKey]: s.curatorDraft });
+    }
+    migratedDrafts = mergeCuratorDraftMaps(migratedDrafts, readLocalCuratorDrafts());
+
     profileState = {
         visitDays: Array.isArray(s.visitDays) ? s.visitDays : [],
         completed: s.completed || {},
@@ -10599,7 +10916,7 @@ function getProfileState() {
         lastLevel: s.lastLevel || 0,
         bestStreak: s.bestStreak || 0,
         streamOverrides: s.streamOverrides || getCustomStreamOverrides(),
-        curatorDraft: s.curatorDraft || readLocalCuratorDraft() || null
+        curatorDrafts: migratedDrafts
     };
     return profileState;
 }
@@ -10734,20 +11051,24 @@ async function pullProfileFromCloud() {
         if (typeof renderCatalogActivityChart === 'function') renderCatalogActivityChart(currentRange, unifiedDb || spotifyDb);
     }
 
-    if (remote.curatorDraft && typeof remote.curatorDraft === 'object') {
-        const localDraft = local.curatorDraft || readLocalCuratorDraft();
-        const remoteTime = Date.parse(remote.curatorDraft.updatedAt || '') || 0;
-        const localTime = Date.parse(localDraft?.updatedAt || '') || 0;
-        if (!localDraft || remoteTime >= localTime) {
-            local.curatorDraft = remote.curatorDraft;
-            writeLocalCuratorDraft(remote.curatorDraft);
-            if (!curatorDraftDirty && window._curatorInitialized) {
-                const curY = curatorCurrentCycleInfo.year || curatorYear?.value || '';
-                const curH = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
-                if (curY && curH && remote.curatorDraft.cycleKey === `${curY}-${curH}`) {
-                    const hadDraft = applySavedDraftForCycle(curY, curH);
-                    loadCuratorCandidates(false, hadDraft);
-                }
+    let remoteDrafts = (remote.curatorDrafts && typeof remote.curatorDrafts === 'object') ? remote.curatorDrafts : {};
+    if (remote.curatorDraft && typeof remote.curatorDraft === 'object' && remote.curatorDraft.cycleKey) {
+        remoteDrafts = mergeCuratorDraftMaps(remoteDrafts, { [remote.curatorDraft.cycleKey]: remote.curatorDraft });
+    }
+    if (Object.keys(remoteDrafts).length > 0) {
+        const localDrafts = getAllSavedCuratorDrafts();
+        const mergedDrafts = mergeCuratorDraftMaps(localDrafts, remoteDrafts);
+        local.curatorDrafts = mergedDrafts;
+        delete local.curatorDraft;
+        writeLocalCuratorDrafts(mergedDrafts);
+
+        if (!curatorDraftDirty && window._curatorInitialized) {
+            const curY = curatorCurrentCycleInfo.year || curatorYear?.value || '';
+            const curH = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+            const curKey = curY && curH ? `${curY}-${curH}` : '';
+            if (curKey && remoteDrafts[curKey]) {
+                const hadDraft = applySavedDraftForCycle(curY, curH);
+                loadCuratorCandidates(false, hadDraft);
             }
         }
     }

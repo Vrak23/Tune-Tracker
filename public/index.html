@@ -682,6 +682,26 @@
                         </div>
                     </div>
 
+                    <!-- Vista Rápida de Semestres -->
+                    <div id="curator-cycles-overview" class="curator-cycles-panel mb-3">
+                        <div class="d-flex align-items-center justify-content-between flex-wrap" style="gap: 8px;">
+                            <div class="d-flex align-items-center flex-wrap" style="gap: 8px;">
+                                <span class="fw-semibold text-white" style="font-size: 0.78rem;">
+                                    <i class="fa-solid fa-calendar-days text-purple me-1"></i> Todos los semestres
+                                </span>
+                                <span id="curator-cycles-summary" class="text-secondary" style="font-size: 0.71rem;"></span>
+                            </div>
+                            <button type="button" id="curator-cycles-toggle" class="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0 text-secondary" style="font-size: 0.69rem;" onclick="toggleCuratorCyclesOverview()">
+                                Ocultar
+                            </button>
+                        </div>
+                        <div id="curator-cycles-body" class="mt-2">
+                            <div id="curator-cycles-grid" class="curator-cycles-grid">
+                                <!-- Injected dynamically -->
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Selector Móvil de Pestañas (< 992px) -->
                     <div class="d-lg-none mb-3">
                         <div class="btn-group w-100" role="group">
@@ -699,18 +719,18 @@
                         <!-- COLUMNA 1: PRÓXIMA PLAYLIST / CANDIDATAS -->
                         <div id="curator-bench-view" class="col-12 col-lg-5 col-xl-5 d-none d-lg-block">
                             <div class="curator-pane-card h-100">
-                                <div class="d-flex align-items-center justify-content-between mb-2 pb-2 border-bottom border-secondary border-opacity-15 gap-2 flex-wrap">
-                                    <div class="d-flex align-items-center gap-1.5">
+                                <div class="d-flex align-items-center justify-content-between mb-2 pb-2 border-bottom border-secondary border-opacity-15 flex-wrap" style="gap: 8px;">
+                                    <div class="d-flex align-items-center" style="gap: 6px;">
                                         <i id="curator-candidates-icon" class="fa-solid fa-bolt text-purple"></i>
                                         <span id="curator-candidates-title" class="fw-bold text-white small">Próxima Playlist · Top 25</span>
                                         <span class="badge bg-dark border border-secondary border-opacity-30 text-secondary" style="font-size: 0.68rem;">
                                             <span id="curator-bench-count-badge">0</span>
                                         </span>
                                     </div>
-                                    <div class="form-check form-switch mb-0" title="Excluir canciones que ya estuvieron en playlists guardadas en Molva / Supabase">
+                                    <div class="form-check form-switch mb-0" title="Excluir canciones que ya están en playlists de Molva o en borradores de otros semestres">
                                         <input class="form-check-input" type="checkbox" id="curator-exclude-past" checked style="cursor: pointer;">
                                         <label class="form-check-label text-secondary" for="curator-exclude-past" style="font-size: 0.70rem; cursor: pointer;">
-                                            Excluir ya en playlists
+                                            Excluir ya usadas
                                         </label>
                                     </div>
                                 </div>
@@ -767,13 +787,13 @@
                         <!-- COLUMNA 2: EL TRACKLIST EN VIVO -->
                         <div id="curator-selected-view" class="col-12 col-lg-7 col-xl-7">
                             <div class="curator-pane-card h-100">
-                                <div class="d-flex align-items-center justify-content-between mb-2 pb-2 border-bottom border-secondary border-opacity-15 flex-wrap gap-2">
-                                    <div class="d-flex align-items-center gap-1.5">
+                                <div class="d-flex align-items-center justify-content-between mb-2 pb-2 border-bottom border-secondary border-opacity-15 flex-wrap" style="gap: 8px;">
+                                    <div class="d-flex align-items-center" style="gap: 6px;">
                                         <i class="fa-solid fa-list-check text-brand opacity-80"></i>
                                         <span class="fw-bold text-white small">Mi Tracklist</span>
                                         <small class="text-muted ms-1 d-none d-sm-inline" style="font-size: 0.70rem;">(Arrastra o edita posición)</small>
                                     </div>
-                                    <div class="d-flex align-items-center gap-1.5 flex-wrap">
+                                    <div class="d-flex align-items-center flex-wrap" style="gap: 6px;">
                                         <span id="curator-draft-status" class="curator-draft-badge is-neutral">
                                             Sin borrador
                                         </span>
@@ -785,7 +805,8 @@
 
                                 <!-- Lista del Tracklist con Drag and Drop Container -->
                                 <div id="curator-selected-list"
-                                     class="curator-scroll-list d-flex flex-column gap-1.5 flex-grow-1"
+                                     class="curator-scroll-list d-flex flex-column flex-grow-1"
+                                     style="gap: 6px;"
                                      ondragover="onTracklistContainerDragOver(event)"
                                      ondragleave="onTracklistContainerDragLeave(event)"
                                      ondrop="onTracklistContainerDrop(event)">
@@ -794,8 +815,8 @@
 
                                 <!-- Barra de Borrador y Acciones del Tracklist -->
                                 <div class="curator-draft-footer">
-                                    <div class="d-flex align-items-center gap-2.5 flex-wrap">
-                                        <div class="form-check form-switch mb-0" title="Guardar automáticamente tus cambios en tu borrador de Supabase">
+                                    <div class="d-flex align-items-center flex-wrap" style="gap: 10px;">
+                                        <div class="form-check form-switch mb-0" title="Guardar automáticamente tus cambios en tu borrador">
                                             <input class="form-check-input" type="checkbox" id="curator-draft-autosave" style="cursor: pointer;">
                                             <label class="form-check-label text-secondary" for="curator-draft-autosave" style="font-size: 0.72rem; cursor: pointer;">
                                                 Autoguardado
@@ -804,8 +825,11 @@
                                         <button type="button" id="curator-btn-save-draft" class="btn btn-sm btn-brand rounded-pill px-3 py-1 fw-semibold text-white" style="font-size: 0.74rem;" title="Guardar tus selecciones sin enviar a Molva">
                                             <i class="fa-regular fa-floppy-disk me-1"></i> Guardar borrador
                                         </button>
+                                        <button type="button" id="curator-btn-delete-draft" class="btn btn-sm btn-outline-danger rounded-pill px-2.5 py-1 d-none" style="font-size: 0.72rem;" title="Eliminar borrador guardado de este semestre">
+                                            <i class="fa-regular fa-trash-can"></i>
+                                        </button>
                                     </div>
-                                    <div class="d-flex align-items-center gap-1.5 flex-wrap">
+                                    <div class="d-flex align-items-center flex-wrap" style="gap: 6px;">
                                         <button type="button" id="curator-btn-copy" class="btn btn-sm btn-outline-secondary rounded-pill px-2.5 py-1 fw-semibold text-white" style="font-size: 0.72rem;" title="Copiar tracklist en texto">
                                             <i class="fa-regular fa-copy me-1"></i> Copiar tracklist
                                         </button>
