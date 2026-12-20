@@ -9198,6 +9198,18 @@ window.changeCuratorTrackPosition = function(fromIndex, newPosVal) {
     markCuratorDraftChanged();
 };
 
+function encodeJsUriArg(str) {
+    return encodeURIComponent(str || '').replace(/'/g, '%27');
+}
+
+function escapeCuratorHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+}
+
 function renderCuratorSelectedList() {
     if (!curatorSelectedList) return;
 
@@ -9254,10 +9266,10 @@ function renderCuratorSelectedList() {
                  ondragend="onTracklistDragEnd(event)">
                 <img id="${imgId}" src="${coverImg}" loading="lazy" decoding="async" class="rounded flex-shrink-0" style="width: 38px; height: 38px; object-fit: cover;" onerror="safeImgError(this)" alt="Cover">
                 <div class="curator-track-info">
-                    <div class="curator-track-title" title="${trackName}">${trackName}</div>
+                    <div class="curator-track-title" title="${escapeCuratorHtml(trackName)}">${escapeCuratorHtml(trackName)}</div>
                     <div class="d-flex align-items-center gap-1.5 flex-wrap">
-                        <span class="curator-track-artist" title="${trackArtist}">${trackArtist}</span>
-                        ${t.isUsedInPlaylist ? (t.usedInType === 'draft' ? `<span class="curator-badge-draft" title="En borrador de: ${t.usedInPlaylistName}">Borrador: ${t.usedInPlaylistName}</span>` : `<span class="curator-badge-past" title="Ya pertenece a: ${t.usedInPlaylistName}">En: ${t.usedInPlaylistName}</span>`) : ''}
+                        <span class="curator-track-artist" title="${escapeCuratorHtml(trackArtist)}">${escapeCuratorHtml(trackArtist)}</span>
+                        ${t.isUsedInPlaylist ? (t.usedInType === 'draft' ? `<span class="curator-badge-draft" title="En borrador de: ${escapeCuratorHtml(t.usedInPlaylistName)}">Borrador: ${escapeCuratorHtml(t.usedInPlaylistName)}</span>` : `<span class="curator-badge-past" title="Ya pertenece a: ${escapeCuratorHtml(t.usedInPlaylistName)}">En: ${escapeCuratorHtml(t.usedInPlaylistName)}</span>`) : ''}
                     </div>
                 </div>
                 <div class="d-flex align-items-center gap-1.5 flex-shrink-0 ms-auto">
@@ -9411,25 +9423,31 @@ function renderCuratorBenchList() {
             ? (inCut ? (rank === targetCount ? 'En corte' : `+${diff}`) : (diff === 0 ? 'Empate' : `${diff}`))
             : '';
 
+        const safeArgName = encodeJsUriArg(trackName);
+        const safeArgArtist = encodeJsUriArg(trackArtist);
+        const safeTitleName = escapeCuratorHtml(trackName);
+        const safeTitleArtist = escapeCuratorHtml(trackArtist);
+        const safeUsedLabel = escapeCuratorHtml(t.usedInPlaylistName);
+
         html += `
             <div class="curator-track-item ${rank !== null ? (inCut ? 'border-opacity-25' : 'opacity-75') : ''}"
-                 ${!isInTracklist ? `draggable="true" ondragstart="onBenchTrackDragStart(event, ${i}, '${encodeURIComponent(trackName)}', '${encodeURIComponent(trackArtist)}')"` : ''}>
+                 ${!isInTracklist ? `draggable="true" ondragstart="onBenchTrackDragStart(event, ${i}, '${safeArgName}', '${safeArgArtist}')"` : ''}>
                 ${!isInTracklist
                     ? `<input type="checkbox"
                               class="form-check-input curator-bench-checkbox flex-shrink-0"
                               data-track-key="${trackKey}"
                               ${isChecked ? 'checked' : ''}
-                              onchange="toggleBenchItemSelect(event, '${encodeURIComponent(trackName)}', '${encodeURIComponent(trackArtist)}')"
+                              onchange="toggleBenchItemSelect(event, '${safeArgName}', '${safeArgArtist}')"
                               style="cursor: pointer; width: 15px; height: 15px; margin: 0;">`
                     : `<span class="text-success d-inline-flex align-items-center justify-content-center flex-shrink-0" style="width: 15px; height: 15px;" title="Ya en Mi Tracklist"><i class="fa-solid fa-check" style="font-size: 0.72rem;"></i></span>`
                 }
                 ${rank !== null ? `<span class="curator-rank-pill ${inCut ? 'in-cut' : 'bubble'}">#${rank}</span>` : ''}
                 <img id="${imgId}" src="${coverImg}" loading="lazy" decoding="async" class="rounded flex-shrink-0" style="width: 34px; height: 34px; object-fit: cover;" onerror="safeImgError(this)" alt="Cover">
                 <div class="curator-track-info">
-                    <div class="curator-track-title" title="${trackName}">${trackName}</div>
+                    <div class="curator-track-title" title="${safeTitleName}">${safeTitleName}</div>
                     <div class="d-flex align-items-center gap-1 flex-wrap">
-                        <span class="curator-track-artist" title="${trackArtist}">${trackArtist}</span>
-                        ${t.isUsedInPlaylist ? (t.usedInType === 'draft' ? `<span class="curator-badge-draft" title="En borrador del ciclo ${t.usedInPlaylistName}">Borrador: ${t.usedInPlaylistName}</span>` : `<span class="curator-badge-past" title="Ya está en la playlist: ${t.usedInPlaylistName}">En: ${t.usedInPlaylistName}</span>`) : (t.fromFullCatalog ? '<span class="curator-badge-past" title="Canción de tu catálogo completo">Catálogo Total</span>' : (t.isFromPastStage ? '<span class="curator-badge-past" title="De etapa anterior, sin usar en playlists">Elegible</span>' : ''))}
+                        <span class="curator-track-artist" title="${safeTitleArtist}">${safeTitleArtist}</span>
+                        ${t.isUsedInPlaylist ? (t.usedInType === 'draft' ? `<span class="curator-badge-draft" title="En borrador del ciclo ${safeUsedLabel}">Borrador: ${safeUsedLabel}</span>` : `<span class="curator-badge-past" title="Ya está en la playlist: ${safeUsedLabel}">En: ${safeUsedLabel}</span>`) : (t.fromFullCatalog ? '<span class="curator-badge-past" title="Canción de tu catálogo completo">Catálogo Total</span>' : (t.isFromPastStage ? '<span class="curator-badge-past" title="De etapa anterior, sin usar en playlists">Elegible</span>' : ''))}
                     </div>
                 </div>
                 <div class="d-flex align-items-center gap-1.5 flex-shrink-0 ms-auto">
@@ -9439,7 +9457,7 @@ function renderCuratorBenchList() {
                     </span>
                     ${isInTracklist
                         ? '<span class="badge rounded-pill" style="background: rgba(34,197,94,0.16); color: #4ade80; border: 1px solid rgba(34,197,94,0.35); font-size: 0.62rem;">En lista</span>'
-                        : `<button type="button" class="btn btn-sm btn-outline-brand rounded-circle p-0 d-flex align-items-center justify-content-center flex-shrink-0" style="width: 26px; height: 26px;" onclick="addCuratorTrackFromBench('${encodeURIComponent(trackName)}', '${encodeURIComponent(trackArtist)}')" title="Añadir a mi tracklist"><i class="fa-solid fa-plus" style="font-size: 0.72rem;"></i></button>`
+                        : `<button type="button" class="btn btn-sm btn-outline-brand rounded-circle p-0 d-flex align-items-center justify-content-center flex-shrink-0" style="width: 26px; height: 26px;" onclick="addCuratorTrackFromBench('${safeArgName}', '${safeArgArtist}')" title="Añadir a mi tracklist"><i class="fa-solid fa-plus" style="font-size: 0.72rem;"></i></button>`
                     }
                 </div>
             </div>
