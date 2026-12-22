@@ -427,6 +427,10 @@
                                     <span class="text-secondary text-uppercase fw-bold d-block" style="font-size: 0.68rem; letter-spacing: 0.08em; margin-bottom: 2px;">ÁLBUMES</span>
                                     <span class="text-white fw-bolder fs-3" id="strip-albums">3,847</span>
                                 </div>
+                                <div id="strip-daily-avg-wrapper" title="Promedio de canciones por día en este periodo">
+                                    <span class="text-secondary text-uppercase fw-bold d-block" style="font-size: 0.68rem; letter-spacing: 0.08em; margin-bottom: 2px;">CANCIONES / DÍA</span>
+                                    <span class="text-white fw-bolder fs-3" id="strip-daily-avg">—</span>
+                                </div>
                             </div>
 
                             <!-- Controles Rápidos: Origen de datos + Límite + Comparar -->
@@ -1598,10 +1602,10 @@
     <div id="lastfm-date-backdrop" class="lastfm-date-backdrop d-none" aria-hidden="true" onclick="closeLastFmDateMenu()"></div>
 
     <!-- App Logic -->
-    <script src="/stats-engine.js?v=1"></script>
+    <script src="/stats-engine.js?v=2"></script>
     <script src="/live-scrobble.js?v=2"></script>
     <script src="/profile-utils.js?v=1"></script>
-    <script src="/app.js?v=104"></script>
+    <script src="/app.js?v=105"></script>
 
     <!-- Barra de Navegación Inferior Móvil (Bottom Navigation Bar) -->
     <nav id="bottom-nav-bar" class="bottom-nav-bar d-none">

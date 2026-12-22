@@ -1443,6 +1443,8 @@ const stripHours = document.getElementById('strip-hours');
 const stripHoursUnit = document.getElementById('strip-hours-unit');
 const stripArtists = document.getElementById('strip-artists');
 const stripAlbums = document.getElementById('strip-albums');
+const stripDailyAvgWrapper = document.getElementById('strip-daily-avg-wrapper');
+const stripDailyAvg = document.getElementById('strip-daily-avg');
 let stripTimeInMinutes = false;
 let stripHoursValue = 0;
 let stripMinutesValue = 0;
@@ -3394,7 +3396,7 @@ function updateStatStrip() {
     statStrip.classList.remove('d-none');
     statStrip.classList.add('d-flex');
 
-    function setStatValues(plays, hours, artists, albums, periodDesc = '') {
+    function setStatValues(plays, hours, artists, albums, periodDesc = '', avgPerDay = null, periodDays = 0) {
         const playsExact = Math.round(plays || 0);
         const hoursFloat = parseFloat(hours || 0);
         const hoursExact = Math.round(hoursFloat);
@@ -3420,6 +3422,17 @@ function updateStatStrip() {
             stripAlbums.textContent = albumsExact.toLocaleString('es-ES');
             stripAlbums.title = `${albumsExact.toLocaleString('es-ES')} álbumes únicos reales${periodDesc ? ' (' + periodDesc + ')' : ''}`;
         }
+        if (stripDailyAvg) {
+            const safeDays = Math.max(1, Math.round(periodDays || 1));
+            const avgNum = Number.isFinite(Number(avgPerDay)) ? Number(avgPerDay) : (playsExact > 0 ? playsExact / safeDays : 0);
+            const formattedAvg = avgNum > 0
+                ? avgNum.toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+                : '0';
+            stripDailyAvg.textContent = formattedAvg;
+            const avgTooltip = `Promedio de ${formattedAvg} canciones por día (${playsExact.toLocaleString('es-ES')} reproducciones en ${safeDays.toLocaleString('es-ES')} ${safeDays === 1 ? 'día' : 'días'}${periodDesc ? ' · ' + periodDesc : ''})`;
+            stripDailyAvg.title = avgTooltip;
+            if (stripDailyAvgWrapper) stripDailyAvgWrapper.title = avgTooltip;
+        }
     }
 
     if (stripHoursWrapper) stripHoursWrapper.classList.remove('d-none');
@@ -3428,10 +3441,11 @@ function updateStatStrip() {
     const activeDb = (normalizedSrc === 'live') ? null : (unifiedDb || spotifyDb);
 
     if (normalizedSrc !== 'live' && !activeDb) {
+        const fallbackDays = window.TuneTrackerStats?.computePeriodDays?.({ range: currentRange || 'overall', src: normalizedSrc }) || 2793;
         if (normalizedSrc === 'unified') {
-            setStatValues(71700, 3691, 1676, 3847);
+            setStatValues(71700, 3691, 1676, 3847, '', 71700 / fallbackDays, fallbackDays);
         } else {
-            setStatValues(63124, 3192, 1654, 3465);
+            setStatValues(63124, 3192, 1654, 3465, '', 63124 / fallbackDays, fallbackDays);
         }
         return;
     }
@@ -3453,7 +3467,7 @@ function updateStatStrip() {
         }
 
         const labelDesc = typeof getRangeLabel === 'function' ? getRangeLabel(currentRange || 'overall').toLowerCase() : '';
-        setStatValues(stats.plays, stats.hours, stats.uniqueArtists, stats.uniqueAlbums, labelDesc);
+        setStatValues(stats.plays, stats.hours, stats.uniqueArtists, stats.uniqueAlbums, labelDesc, stats.avgPerDay, stats.periodDays);
     }
 }
 

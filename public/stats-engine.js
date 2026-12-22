@@ -38,6 +38,77 @@
         return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
     }
 
+    function parseIsoParts(isoStr) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(isoStr || ''));
+        if (!m) return null;
+        return { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) };
+    }
+
+    function diffDaysInclusive(fromIso, toIso) {
+        const a = parseIsoParts(fromIso);
+        const b = parseIsoParts(toIso);
+        if (!a || !b) return 1;
+        const msA = Date.UTC(a.y, a.m - 1, a.d);
+        const msB = Date.UTC(b.y, b.m - 1, b.d);
+        if (msB < msA) return 1;
+        return Math.max(1, Math.round((msB - msA) / 86400000) + 1);
+    }
+
+    function computePeriodDays({ range = 'overall', bounds = null, src = 'unified', db = null, liveInRange = [], now = new Date() } = {}) {
+        const r = normalizeRangeKey(range);
+        const b = bounds || getRangeDateBounds(r, now);
+        const todayIso = toLocalIsoDate(now);
+
+        if (r === 'overall') {
+            if (src === 'live') {
+                let minMs = Infinity;
+                for (const t of liveInRange || []) {
+                    const ms = extractTimestampMs(t);
+                    if (ms > 0 && ms < minMs) minMs = ms;
+                }
+                if (Number.isFinite(minMs)) {
+                    const startIso = toLocalIsoDate(new Date(minMs));
+                    return startIso <= todayIso ? diffDaysInclusive(startIso, todayIso) : 1;
+                }
+                return 1;
+            }
+            let startIso = '2019-05-01';
+            if (db?.yearlyTops && !db.yearlyTops['2019']) {
+                const years = Object.keys(db.yearlyTops).filter(k => /^\d{4}$/.test(k)).map(Number).sort((a, c) => a - c);
+                if (years.length > 0) startIso = `${years[0]}-01-01`;
+            }
+            return startIso <= todayIso ? diffDaysInclusive(startIso, todayIso) : 1;
+        }
+
+        if (r === 'era-spotify') {
+            return diffDaysInclusive('2019-05-01', '2025-08-31');
+        }
+        if (r === 'era-tidal') {
+            const endIso = '2026-07-31' < todayIso ? '2026-07-31' : todayIso;
+            return '2025-08-16' <= endIso ? diffDaysInclusive('2025-08-16', endIso) : 1;
+        }
+        if (r === 'era-live') {
+            return '2025-08-01' <= todayIso ? diffDaysInclusive('2025-08-01', todayIso) : 1;
+        }
+        if (r.startsWith('year-')) {
+            const y = b.year || String(now.getFullYear());
+            const startIso = (y === '2019' && src !== 'live') ? '2019-05-01' : `${y}-01-01`;
+            const yearEnd = `${y}-12-31`;
+            const endIso = yearEnd < todayIso ? yearEnd : todayIso;
+            return startIso <= endIso ? diffDaysInclusive(startIso, endIso) : 1;
+        }
+
+        let startIso = b.fromD || todayIso;
+        let rawEndIso = b.toD || todayIso;
+        if (startIso > rawEndIso) {
+            const tmp = startIso;
+            startIso = rawEndIso;
+            rawEndIso = tmp;
+        }
+        const endIso = rawEndIso < todayIso ? rawEndIso : todayIso;
+        return startIso <= endIso ? diffDaysInclusive(startIso, endIso) : 1;
+    }
+
     function extractTrackName(item) {
         if (!item) return '';
         return String(item.name || item.track_name || '').trim();
@@ -507,12 +578,16 @@
 
         // Mode 1: Pure Live (Spotify / Supabase only)
         if (src === 'live') {
+            const periodDays = computePeriodDays({ range: r, bounds, src: 'live', db, liveInRange, now });
+            const avgPerDay = liveAgg.plays > 0 ? liveAgg.plays / periodDays : 0;
             return {
                 source: 'live',
                 range: r,
                 bounds,
                 plays: liveAgg.plays,
                 hours: liveAgg.hours,
+                periodDays,
+                avgPerDay,
                 uniqueArtists: liveAgg.uniqueArtists,
                 uniqueAlbums: liveAgg.uniqueAlbums,
                 tracks: liveAgg.tracks,
@@ -762,12 +837,17 @@
             });
         }
 
+        const periodDays = computePeriodDays({ range: r, bounds, src: 'unified', db, liveInRange, now });
+        const avgPerDay = totalPlays > 0 ? totalPlays / periodDays : 0;
+
         return {
             source: 'unified',
             range: r,
             bounds,
             plays: totalPlays,
             hours: totalHours,
+            periodDays,
+            avgPerDay,
             uniqueArtists,
             uniqueAlbums,
             tracks: Array.from(trackMap.values()).sort((a, b) => b.plays - a.plays),
@@ -1315,6 +1395,8 @@
         getLastMonthBounds,
         getLast6MonthsBounds,
         getRangeDateBounds,
+        diffDaysInclusive,
+        computePeriodDays,
         getStaticRangeData,
         aggregateLiveTracks,
         computeRangeStats,

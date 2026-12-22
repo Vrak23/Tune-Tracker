@@ -218,4 +218,41 @@ test('StatsEngine resolveMergedLookupItem merges album editions for modal consis
     assert.equal(merged.tracks[0].plays, 208);
 });
 
+test('StatsEngine computeRangeStats computes periodDays and avgPerDay across ranges and live mode', () => {
+    const db = makeMockDb();
+    db.yearlyTops['2019'] = { plays: 65, hours: '2.8', tracks: [], artists: [], albums: [] };
+    const now = new Date('2026-12-22T14:00:00Z');
+
+    const overall = StatsEngine.computeRangeStats({ db, source: 'unified', range: 'overall', now });
+    assert.equal(overall.periodDays, 2793);
+    assert.ok(Math.abs(overall.avgPerDay - (1000 / 2793)) < 0.0001);
+
+    const year2025 = StatsEngine.computeRangeStats({ db, source: 'unified', range: 'year-2025', now });
+    assert.equal(year2025.periodDays, 365);
+    assert.ok(Math.abs(year2025.avgPerDay - (400 / 365)) < 0.0001);
+
+    const year2026 = StatsEngine.computeRangeStats({ db, source: 'unified', range: 'year-2026', now });
+    assert.equal(year2026.periodDays, 356);
+    assert.ok(Math.abs(year2026.avgPerDay - (600 / 356)) < 0.0001);
+
+    const custom = StatsEngine.computeRangeStats({ db, source: 'unified', range: 'dates_2026-10-01_to_2026-10-10', now });
+    assert.equal(custom.periodDays, 10);
+    assert.ok(Math.abs(custom.avgPerDay - 12) < 0.0001);
+
+    const liveRes = StatsEngine.computeRangeStats({
+        db,
+        liveTracks: [
+            { name: 'A', artist: { name: 'X' }, played_at: '2026-12-18T12:00:00Z', duration_ms: 180000 },
+            { name: 'B', artist: { name: 'Y' }, played_at: '2026-12-22T12:00:00Z', duration_ms: 180000 }
+        ],
+        source: 'live',
+        range: 'overall',
+        now
+    });
+    assert.equal(liveRes.periodDays, 5);
+    assert.ok(Math.abs(liveRes.avgPerDay - 0.4) < 0.0001);
+});
+
+
+
 

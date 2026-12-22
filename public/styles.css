@@ -3586,7 +3586,7 @@ textarea:focus {
         gap: 18px;
     }
     #stat-strip {
-        gap: 14px !important;
+        gap: 10px 14px !important;
     }
     #section-hub .apple-bento-card,
     #section-profile .home-card,
@@ -3597,6 +3597,16 @@ textarea:focus {
         padding-top: 6px;
         border-top-left-radius: 0;
         border-top-right-radius: 0;
+    }
+}
+@media (max-width: 575px) {
+    #stat-strip {
+        width: 100%;
+        gap: 10px 16px !important;
+    }
+    #stat-strip .fs-3 {
+        font-size: clamp(1.22rem, 5.2vw, 1.5rem) !important;
+        line-height: 1.15;
     }
 }
 
