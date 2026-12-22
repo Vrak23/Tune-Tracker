@@ -1139,6 +1139,14 @@ async function loadTidalEstimates() {
             applyCustomOverridesToTidal();
             if (typeof updateStatStrip === 'function' && (unifiedDb || spotifyDb)) updateStatStrip();
             if (typeof renderCatalogActivityChart === 'function' && (unifiedDb || spotifyDb)) renderCatalogActivityChart(currentRange, unifiedDb || spotifyDb);
+            if (currentActiveView === 'profile' && (unifiedDb || spotifyDb)) {
+                renderProfileTimeline(unifiedDb || spotifyDb);
+                updateProfileHeroStats(lastEngagementInfo, unifiedDb || spotifyDb);
+            }
+            if (currentActiveView === 'hub' && window.__analysisDb && window.__analysisActiveTab === 'summary') {
+                const overviewEl = document.getElementById('analysis-overview');
+                if (overviewEl) renderAnalysisSummary(overviewEl);
+            }
             console.log('Era Tidal y ajustes cargados correctamente:', tidalEstimates.period);
         }
     } catch (e) {
@@ -11633,7 +11641,7 @@ const VIEW_ROUTES = {
 };
 
 const VIEW_TITLES = {
-    home: 'Tune Tracker',
+    home: '',
     catalog: 'Tops & Catalogo',
     hub: 'Analisis & Historial',
     curator: 'Curador Semestral',
@@ -11675,7 +11683,8 @@ function switchAppView(viewName, options = {}) {
     }
 
     updateViewUrl(viewName, options.replace === true);
-    document.title = `${VIEW_TITLES[viewName] || VIEW_TITLES.home} | Tune Tracker`;
+    const viewTitle = VIEW_TITLES[viewName];
+    document.title = viewTitle ? `${viewTitle} | Tune Tracker` : 'Tune Tracker';
 
     currentActiveView = viewName;
 
@@ -11762,7 +11771,8 @@ async function renderAnalysisOverview() {
     const [db, insights, recent] = await Promise.all([
         getActiveDatabase(true),
         loadInsightsData(),
-        fetchLastFmDelta()
+        fetchLastFmDelta(),
+        isAppOwner() ? loadTidalEstimates().catch(() => null) : Promise.resolve(null)
     ]);
     if (!db) {
         container.innerHTML = '<div class="text-center py-4 text-secondary">No hay suficientes datos para mostrar el análisis.</div>';
@@ -12932,16 +12942,17 @@ function renderAnalysisPatterns(container) {
 function renderAnalysisSummary(container) {
     const db = window.__analysisDb;
     const insights = window.__analysisInsights;
-    const yearlyEntries = Object.keys(db.yearlyTops || {})
-        .filter(year => /^\d{4}$/.test(year) && db.yearlyTops[year]?.artists?.[0])
-        .sort((a, b) => Number(a) - Number(b));
-    const maxArtistPlays = Math.max(...yearlyEntries.map(year => db.yearlyTops[year].artists[0].plays || 0), 1);
-    const evolution = yearlyEntries.map(year => {
-        const data = db.yearlyTops[year];
-        const artist = data.artists[0];
+    const yearlyOverviews = Object.keys(db.yearlyTops || {})
+        .filter(year => /^\d{4}$/.test(year))
+        .sort((a, b) => Number(a) - Number(b))
+        .map(year => getUnifiedYearOverview(db, year))
+        .filter(item => item.artists?.[0]);
+    const maxArtistPlays = Math.max(...yearlyOverviews.map(item => item.artists[0].plays || 0), 1);
+    const evolution = yearlyOverviews.map(item => {
+        const artist = item.artists[0];
         return `
             <div class="analysis-bar-row">
-                <span class="analysis-bar-label">${year}</span>
+                <span class="analysis-bar-label">${item.year}</span>
                 <div class="analysis-bar-track"><div class="analysis-bar-fill" style="width:${Math.min(100, Math.max(8, (artist.plays / maxArtistPlays) * 100))}%;"></div></div>
                 <span class="text-white text-truncate" style="width: 105px; font-size: 0.68rem;" title="${escapeHtml(artist.name)}">${escapeHtml(artist.name)}</span>
             </div>
@@ -13275,10 +13286,20 @@ async function renderProfileSection() {
     const container = document.getElementById('profile-section-content');
     if (!container) return;
     renderWeeklyWrapped();
+    const [db] = await Promise.all([
+        getActiveDatabase(),
+        isAppOwner() ? loadTidalEstimates().catch(() => null) : Promise.resolve(null)
+    ]);
     if (!isDemoMode()) {
-        fetchLastFmDelta().then(() => renderWeeklyWrapped());
+        fetchLastFmDelta().then(() => {
+            renderWeeklyWrapped();
+            if (db) {
+                renderMonthlyWrapped(db);
+                renderProfileTimeline(db);
+                updateProfileHeroStats(lastEngagementInfo, db);
+            }
+        });
     }
-    const db = await getActiveDatabase();
     updateProfileHeroStats(lastEngagementInfo, db);
     if (db) {
         renderMonthlyWrapped(db);
@@ -13606,12 +13627,42 @@ async function renderProfileRecords() {
     `;
 }
 
+function getUnifiedYearOverview(db, year) {
+    const yearStr = String(year);
+    const baseYearData = db?.yearlyTops?.[yearStr] || null;
+    if (window.TuneTrackerStats && db) {
+        const computed = window.TuneTrackerStats.computeRangeStats({
+            db,
+            liveTracks: lastFmRecentDelta,
+            source: 'unified',
+            range: `year-${yearStr}`,
+            tidalEstimates: typeof tidalEstimates !== 'undefined' ? tidalEstimates : null,
+            overrideDeltaFn: typeof getCustomOverrideDeltaPlays === 'function' ? getCustomOverrideDeltaPlays : null,
+            isOwner: typeof isAppOwner === 'function' ? isAppOwner() : false
+        });
+        if (computed && (computed.plays > 0 || computed.artists?.length || computed.tracks?.length)) {
+            return {
+                year: yearStr,
+                plays: computed.plays || 0,
+                artists: computed.artists || [],
+                tracks: computed.tracks || []
+            };
+        }
+    }
+    return {
+        year: yearStr,
+        plays: baseYearData?.plays || 0,
+        artists: baseYearData?.artists || [],
+        tracks: baseYearData?.tracks || []
+    };
+}
+
 function renderProfileTimeline(db) {
     const box = document.getElementById('profile-timeline');
     if (!box) return;
     const years = Object.keys(db?.yearlyTops || {}).filter(year => /^\d{4}$/.test(year)).sort((a, b) => Number(b) - Number(a));
     const items = years.map(year => {
-        const yearData = db.yearlyTops[year];
+        const yearData = getUnifiedYearOverview(db, year);
         const artist = yearData?.artists?.[0];
         const track = yearData?.tracks?.[0];
         if (!artist && !track) return '';
