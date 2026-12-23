@@ -7770,6 +7770,7 @@ let curatorUpcomingCollapsed = false;
 let curatorShowAllCandidates = false;
 let curatorSavedPlaylists = [];
 let curatorSavedPlaylistsLoaded = false;
+let curatorActiveRegisteredPlaylistId = null;
 let curatorDraftAutoSave = localStorage.getItem(CURATOR_DRAFT_AUTOSAVE_KEY) === 'true';
 let curatorDraftDirty = false;
 let curatorDraftSaving = false;
@@ -7866,6 +7867,8 @@ function updateCuratorDraftStatusUI() {
         Array.isArray(savedDraft.tracks) &&
         savedDraft.tracks.length > 0
     );
+    const registeredList = getRegisteredPlaylistsForCycle(year, half);
+    const activeRegistered = registeredList.find(r => r.id === curatorActiveRegisteredPlaylistId) || registeredList[0] || null;
 
     if (badgeEl) {
         badgeEl.classList.remove('is-saved', 'is-dirty', 'is-saving', 'is-neutral');
@@ -7881,6 +7884,9 @@ function updateCuratorDraftStatusUI() {
         } else if (hasSavedForCycle) {
             badgeEl.classList.add('is-saved');
             badgeEl.innerHTML = '<i class="fa-solid fa-check"></i> Borrador guardado';
+        } else if (activeRegistered) {
+            badgeEl.classList.add('is-saved');
+            badgeEl.innerHTML = '<i class="fa-solid fa-check"></i> En Molva';
         } else {
             badgeEl.classList.add('is-neutral');
             badgeEl.textContent = 'Sin borrador';
@@ -7905,6 +7911,99 @@ function updateCuratorDraftStatusUI() {
         deleteBtn.disabled = curatorDraftSaving;
         deleteBtn.classList.toggle('d-none', !hasSavedEntry);
     }
+}
+
+function getRegisteredPlaylistsForCycle(year = '', half = '') {
+    const y = year || curatorCurrentCycleInfo.year || curatorYear?.value || '';
+    const h = half || curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    if (!y || !h || !Array.isArray(curatorSavedPlaylists)) return [];
+
+    return curatorSavedPlaylists
+        .filter(row =>
+            row &&
+            String(row.cycle_year || '') === String(y) &&
+            String(row.cycle_half || '') === String(h)
+        )
+        .slice()
+        .sort((a, b) => {
+            const aDefault = a.id === 'default' ? 1 : 0;
+            const bDefault = b.id === 'default' ? 1 : 0;
+            if (aDefault !== bDefault) return aDefault - bDefault;
+            const aTime = Date.parse(a.updated_at || '') || 0;
+            const bTime = Date.parse(b.updated_at || '') || 0;
+            return bTime - aTime;
+        });
+}
+
+function getRegisteredPlaylistDisplayName(row) {
+    if (!row) return '';
+    return String(row.settings?.playlist_name || row.settings?.molva?.title || row.id || '').trim();
+}
+
+function applyRegisteredPlaylistRow(row, year, half) {
+    if (!row) return false;
+    curatorActiveRegisteredPlaylistId = row.id || null;
+
+    const regName = getRegisteredPlaylistDisplayName(row);
+    const fallbackName = year && half ? `Top ${year} - ${half === '1' ? '1ra Mitad' : '2da Mitad'}` : '';
+    const resolvedName = regName || fallbackName;
+    if (curatorPlaylistName && resolvedName) {
+        curatorPlaylistName.value = resolvedName;
+        localStorage.setItem('curator_playlist_name', resolvedName);
+    }
+
+    const regTarget = parseInt(row.target_count, 10) ||
+        (Array.isArray(row.selected_tracks) && row.selected_tracks.length > 0 ? row.selected_tracks.length : 25);
+    if (curatorTargetCount) {
+        curatorTargetCount.value = regTarget;
+    }
+
+    curatorSelectedTracks = (Array.isArray(row.selected_tracks) ? row.selected_tracks : [])
+        .map(t => ({
+            name: t?.name || t?.title || '',
+            artist: t?.artist || '',
+            album: t?.album || '',
+            uri: t?.uri || (t?.spotify_track_id ? `spotify:track:${t.spotify_track_id}` : ''),
+            plays: Number(t?.plays) || 0,
+            first: t?.first || '',
+            notes: t?.notes || ''
+        }))
+        .filter(t => t.name && t.artist);
+
+    curatorDraftDirty = false;
+    curatorDraftErrorMsg = '';
+    updateCuratorDraftStatusUI();
+    return curatorSelectedTracks.length > 0 || Boolean(regName);
+}
+
+function applySavedOrRegisteredCycleState(year, half, preferredPlaylistId = '') {
+    if (!year || !half) return false;
+    const draft = getSavedCuratorDraft(year, half);
+    const hasDraftTracks = Boolean(draft && Array.isArray(draft.tracks) && draft.tracks.length > 0);
+    if (hasDraftTracks) {
+        curatorActiveRegisteredPlaylistId = null;
+        return applySavedDraftForCycle(year, half);
+    }
+
+    const registered = getRegisteredPlaylistsForCycle(year, half);
+    if (registered.length > 0) {
+        const chosen = (preferredPlaylistId && registered.find(r => r.id === preferredPlaylistId)) || registered[0];
+        return applyRegisteredPlaylistRow(chosen, year, half);
+    }
+
+    curatorActiveRegisteredPlaylistId = null;
+    if (draft) {
+        return applySavedDraftForCycle(year, half);
+    }
+
+    curatorSelectedTracks = [];
+    if (curatorTargetCount) curatorTargetCount.value = 25;
+    if (curatorPlaylistName) curatorPlaylistName.value = '';
+    updateCuratorDefaultNameSuggestion();
+    curatorDraftDirty = false;
+    curatorDraftErrorMsg = '';
+    updateCuratorDraftStatusUI();
+    return false;
 }
 
 function applySavedDraftForCycle(year, half) {
@@ -8119,7 +8218,7 @@ async function loadUsedPlaylistTracksFromSupabase(force = false) {
 
     if (!loadedViaApi) {
         try {
-            const res = await fetch(`${SUPABASE_REST_URL}?select=id,cycle_year,cycle_half,selected_tracks,settings`, {
+            const res = await fetch(`${SUPABASE_REST_URL}?select=id,cycle_year,cycle_half,target_count,selected_tracks,settings,updated_at`, {
                 headers: {
                     'apikey': SUPABASE_ANON_KEY,
                     'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
@@ -8311,10 +8410,19 @@ async function initCuratorSectionIfNeeded() {
             loadUsedPlaylistTracksFromSupabase(),
             typeof fetchLastFmDelta === 'function' ? fetchLastFmDelta().catch(() => {}) : Promise.resolve()
         ]);
-        const hasDraft = applySavedDraftForCycle(year, half);
-        await loadCuratorCandidates(false, hasDraft);
+        const hasCycleState = applySavedOrRegisteredCycleState(year, half);
+        await loadCuratorCandidates(false, hasCycleState);
     } else {
-        loadUsedPlaylistTracksFromSupabase().then(() => renderCuratorView()).catch(() => {});
+        loadUsedPlaylistTracksFromSupabase().then(() => {
+            if (!curatorDraftDirty && curatorSelectedTracks.length === 0) {
+                const hasCycleState = applySavedOrRegisteredCycleState(year, half, curatorActiveRegisteredPlaylistId || '');
+                if (hasCycleState) {
+                    loadCuratorCandidates(false, true);
+                    return;
+                }
+            }
+            renderCuratorView();
+        }).catch(() => {});
         updateCuratorDraftStatusUI();
     }
 }
@@ -8352,12 +8460,9 @@ function handleCuratorCycleSelectorChange(isYearChange) {
 
     syncCuratorCycleSelectors();
     curatorShowAllCandidates = false;
-    if (!applySavedDraftForCycle(newYear, newHalf)) {
-        curatorSelectedTracks = [];
-        if (curatorPlaylistName) curatorPlaylistName.value = '';
-        updateCuratorDefaultNameSuggestion();
-    }
-    loadCuratorCandidates(false, curatorSelectedTracks.length > 0);
+    curatorActiveRegisteredPlaylistId = null;
+    const preserveSelected = applySavedOrRegisteredCycleState(newYear, newHalf);
+    loadCuratorCandidates(false, preserveSelected);
 }
 
 function initCuratorEvents() {
@@ -9080,6 +9185,22 @@ window.selectCuratorCycle = function(year, half) {
     handleCuratorCycleSelectorChange(false);
 };
 
+window.selectRegisteredMolvaPlaylist = function(playlistId) {
+    const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
+    const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    if (!year || !half || !playlistId) return;
+    if (curatorDraftDirty && curatorSelectedTracks.length > 0) {
+        if (!confirm('Tienes cambios sin guardar. ¿Deseas cargar esta playlist de Molva?')) {
+            return;
+        }
+    }
+    const registered = getRegisteredPlaylistsForCycle(year, half);
+    const chosen = registered.find(r => r.id === playlistId);
+    if (!chosen) return;
+    applyRegisteredPlaylistRow(chosen, year, half);
+    loadCuratorCandidates(false, true);
+};
+
 function renderCuratorCyclesOverview() {
     const gridEl = document.getElementById('curator-cycles-grid');
     const summaryEl = document.getElementById('curator-cycles-summary');
@@ -9156,6 +9277,33 @@ function renderCuratorCyclesOverview() {
     gridEl.innerHTML = html;
     if (summaryEl) {
         summaryEl.textContent = `${molvaCount} en Molva · ${draftCount} con borrador`;
+    }
+
+    const variantsEl = document.getElementById('curator-registered-variants');
+    if (variantsEl) {
+        const registeredForActive = getRegisteredPlaylistsForCycle(activeYear, activeHalf);
+        if (registeredForActive.length > 1) {
+            const activeRegId = curatorActiveRegisteredPlaylistId || registeredForActive[0].id;
+            const labelHtml = `<span class="text-secondary me-1" style="font-size: 0.7rem;">Registradas en ${activeYear}-${activeHalf}:</span>`;
+            const pillsHtml = registeredForActive.map(row => {
+                const name = getRegisteredPlaylistDisplayName(row) || row.id;
+                const count = Array.isArray(row.selected_tracks) ? row.selected_tracks.length : 0;
+                const isSelected = row.id === activeRegId;
+                return `
+                    <button type="button"
+                            class="curator-cycle-chip is-molva ${isSelected ? 'is-active' : ''}"
+                            onclick="selectRegisteredMolvaPlaylist('${encodeJsUriArg(row.id)}')">
+                        <span>${escapeCuratorHtml(name)}</span>
+                        <span class="opacity-75">${count}</span>
+                    </button>
+                `;
+            }).join('');
+            variantsEl.innerHTML = labelHtml + pillsHtml;
+            variantsEl.classList.remove('d-none');
+        } else {
+            variantsEl.innerHTML = '';
+            variantsEl.classList.add('d-none');
+        }
     }
 }
 
