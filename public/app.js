@@ -7770,7 +7770,6 @@ let curatorUpcomingCollapsed = false;
 let curatorShowAllCandidates = false;
 let curatorSavedPlaylists = [];
 let curatorSavedPlaylistsLoaded = false;
-let curatorDefaultMolvaSettings = null;
 let curatorDraftAutoSave = localStorage.getItem(CURATOR_DRAFT_AUTOSAVE_KEY) === 'true';
 let curatorDraftDirty = false;
 let curatorDraftSaving = false;
@@ -8136,10 +8135,6 @@ async function loadUsedPlaylistTracksFromSupabase(force = false) {
         }
     }
 
-    const defaultRow = curatorSavedPlaylists.find(r => r.id === 'default');
-    if (defaultRow?.settings?.molva) {
-        curatorDefaultMolvaSettings = defaultRow.settings.molva;
-    }
     return curatorSavedPlaylists;
 }
 
@@ -9866,8 +9861,7 @@ async function saveToCloudDatabase(isSilent = false, customName = '') {
             year_favorites: window.curatorYearFavorites || [],
             settings: {
                 excludePast: curatorExcludePast ? curatorExcludePast.checked : true,
-                playlist_name: playlistName,
-                ...(curatorDefaultMolvaSettings ? { molva: curatorDefaultMolvaSettings } : {})
+                playlist_name: playlistName
             },
             updated_at: new Date().toISOString()
         };
