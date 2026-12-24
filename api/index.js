@@ -1,6 +1,15 @@
 const express = require('express');
 const querystring = require('querystring');
 const crypto = require('crypto');
+const {
+    LISTENS_START_YMD,
+    UNIFIED_HISTORY_END_YMD,
+    getDefaultRangeForPlaylist,
+    computeStreamsForTracks,
+    loadUnifiedHistory,
+    fetchListensInRange,
+    isValidYmd
+} = require('./streams');
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
@@ -1223,6 +1232,150 @@ app.post('/api/curator/molva', async (req, res) => {
     } catch (err) {
         console.error('Error en POST /api/curator/molva:', err.message);
         return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+// ============================================================================
+// API v1 PARA MOLVA (Servicio oficial de cálculo de streams)
+// ============================================================================
+
+function getConfiguredMolvaApiKey() {
+    return String(process.env.MOLVA_API_KEY || process.env.TUNE_TRACKER_API_KEY || '').trim();
+}
+
+function verifyMolvaApiKey(req) {
+    const expectedKey = getConfiguredMolvaApiKey();
+    if (!expectedKey) return true;
+
+    const headerKey = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+    const bearerKey = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const provided = headerKey || bearerKey;
+    if (!provided) return false;
+
+    const expectedBuf = Buffer.from(expectedKey);
+    const providedBuf = Buffer.from(provided);
+    if (expectedBuf.length !== providedBuf.length) return false;
+    return crypto.timingSafeEqual(expectedBuf, providedBuf);
+}
+
+app.post('/api/v1/molva/streams', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!verifyMolvaApiKey(req)) {
+        return res.status(401).json({
+            ok: false,
+            success: false,
+            error: 'API key inválida o faltante para acceder a Tune-Tracker API.'
+        });
+    }
+
+    try {
+        const body = req.body || {};
+        if (!Array.isArray(body.tracks)) {
+            return res.status(400).json({
+                ok: false,
+                success: false,
+                error: 'El campo "tracks" debe ser un arreglo.'
+            });
+        }
+        if (body.tracks.length > 500) {
+            return res.status(400).json({
+                ok: false,
+                success: false,
+                error: 'Máximo 500 canciones por solicitud.'
+            });
+        }
+
+        const allowYearFallback = body.allowYearFallback !== false;
+        const fallbackRange = getDefaultRangeForPlaylist({
+            releaseType: body.release_type,
+            releaseDate: body.release_date,
+            cycleYear: body.cycle_year,
+            cycleHalf: body.cycle_half,
+            title: body.title
+        });
+
+        const rangeStart = String(body.range_start || fallbackRange?.range_start || '').trim();
+        const rangeEnd = String(body.range_end || fallbackRange?.range_end || '').trim();
+
+        if (!rangeStart || !rangeEnd) {
+            return res.status(400).json({
+                ok: false,
+                success: false,
+                error: 'Debes indicar fecha de inicio y fin para calcular los streams.'
+            });
+        }
+        if (!isValidYmd(rangeStart) || !isValidYmd(rangeEnd) || rangeStart > rangeEnd) {
+            return res.status(400).json({
+                ok: false,
+                success: false,
+                error: 'Formato de rango inválido. Usa YYYY-MM-DD con range_start <= range_end.'
+            });
+        }
+
+        if (body.tracks.length === 0) {
+            return res.json({
+                ok: true,
+                success: true,
+                range_start: rangeStart,
+                range_end: rangeEnd,
+                results: [],
+                meta: {
+                    listens_start: LISTENS_START_YMD,
+                    history_end: UNIFIED_HISTORY_END_YMD,
+                    listens_rows_checked: 0,
+                    history_loaded: false,
+                    history_source: null,
+                    served_by: 'tune-tracker-api'
+                }
+            });
+        }
+
+        const baseUrl = resolveAppBaseUrl(req);
+        const [historyBundle, listensInRange, profileRows] = await Promise.all([
+            loadUnifiedHistory(baseUrl),
+            fetchListensInRange(supabaseCuratorFetch, rangeStart, rangeEnd, OWNER_USER_ID),
+            supabaseCuratorFetch('spotitracker_profile?id=eq.default&select=state&limit=1')
+        ]);
+
+        const unifiedHistory = historyBundle?.data || null;
+        const streamOverridesTracks = Array.isArray(profileRows)
+            ? (profileRows[0]?.state?.streamOverrides?.tracks || {})
+            : {};
+
+        const results = computeStreamsForTracks({
+            tracks: body.tracks,
+            rangeStart,
+            rangeEnd,
+            unifiedHistory,
+            listensInRange,
+            streamOverridesTracks,
+            allowYearFallback
+        });
+
+        return res.json({
+            ok: true,
+            success: true,
+            range_start: rangeStart,
+            range_end: rangeEnd,
+            results,
+            meta: {
+                listens_start: LISTENS_START_YMD,
+                history_end: UNIFIED_HISTORY_END_YMD,
+                history_last_stream: unifiedHistory?.summary?.lastStream || null,
+                history_loaded: Boolean(unifiedHistory),
+                history_source: historyBundle?.source || null,
+                listens_rows_checked: listensInRange.length,
+                served_by: 'tune-tracker-api'
+            }
+        });
+    } catch (err) {
+        console.error('Error en POST /api/v1/molva/streams:', err.message);
+        return res.status(500).json({
+            ok: false,
+            success: false,
+            error: err.message || 'Error calculando streams desde Tune-Tracker.'
+        });
     }
 });
 
