@@ -626,16 +626,21 @@
                                 <i class="fa-solid fa-layer-group fs-4"></i>
                             </div>
                             <div>
-                                <h5 class="fw-bold mb-0 text-white" style="font-size: 1.05rem;">Playlists Semestrales</h5>
-                                <small class="text-secondary d-block" style="font-size: 0.74rem;">Organizador personal de curaduría por etapas</small>
+                                <div class="d-flex align-items-center flex-wrap" style="gap: 8px;">
+                                    <h5 class="fw-bold mb-0 text-white" style="font-size: 1.05rem;">Playlists Semestrales</h5>
+                                    <span id="curator-cycle-state-badge" class="curator-cycle-state-badge d-none"></span>
+                                </div>
+                                <small id="curator-period-badge" class="text-secondary d-block" style="font-size: 0.74rem;">
+                                    Organizador personal de curaduría por etapas
+                                </small>
                             </div>
                         </div>
                         <div class="d-flex align-items-center gap-2 flex-wrap">
-                            <button type="button" id="curator-btn-save-cloud" class="btn btn-sm btn-outline-brand rounded-pill px-3 py-1 fw-semibold text-white" style="font-size: 0.75rem;" title="Publicar este tracklist en Molva (Supabase)">
-                                <i class="fa-solid fa-cloud-arrow-up me-1"></i> Guardar en Molva
-                            </button>
-                            <button class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 text-white" style="font-size: 0.74rem;" onclick="switchAppView('home')">
-                                Inicio
+                            <span id="curator-draft-status" class="curator-draft-badge is-neutral">
+                                Sin borrador
+                            </span>
+                            <button type="button" id="curator-btn-save-cloud" class="btn btn-sm btn-outline-brand rounded-pill px-3 py-1 fw-semibold text-white" style="font-size: 0.75rem;" title="Publicar este tracklist en Molva (Supabase)" disabled>
+                                <i class="fa-solid fa-cloud-arrow-up me-1"></i> <span id="curator-btn-save-cloud-label">Guardar en Molva</span>
                             </button>
                         </div>
                     </div>
@@ -643,50 +648,42 @@
                     <!-- Barra Limpia de Ciclo y Curaduría -->
                     <div class="p-2.5 p-md-3 mb-3 rounded-3 border border-secondary border-opacity-15" style="background: rgba(255, 255, 255, 0.02);">
                         <div class="row g-2 align-items-end">
-                            <div class="col-12 col-lg-4">
-                                <label class="filter-label"><i class="fa-solid fa-pen-to-square me-1 text-purple"></i> Nombre de la Playlist</label>
-                                <input type="text" id="curator-playlist-name" class="form-control form-control-sm bg-dark text-white border-secondary border-opacity-30" placeholder="Ej: Top 2027 - 1ra Mitad" style="font-size: 0.8rem; height: 32px;" autocomplete="off">
+                            <div class="col-12 col-lg-5">
+                                <label for="curator-playlist-name" class="filter-label"><i class="fa-solid fa-pen-to-square me-1 text-purple"></i> Nombre de la Playlist</label>
+                                <input type="text" id="curator-playlist-name" class="form-control form-control-sm bg-dark text-white border-secondary border-opacity-30" placeholder="Nombre de la playlist" style="font-size: 0.82rem; height: 34px;" autocomplete="off">
                             </div>
 
-                            <div class="col-5 col-sm-3 col-lg-2">
-                                <label class="filter-label"><i class="fa-regular fa-calendar me-1 text-primary"></i> Año</label>
-                                <select id="curator-year" class="form-select form-select-sm filter-select">
-                                    <option value="" selected disabled>Año...</option>
-                                    <option value="2027">2027</option>
-                                    <option value="2026">2026</option>
-                                    <option value="2025">2025</option>
-                                    <option value="2024">2024</option>
-                                    <option value="2023">2023</option>
-                                    <option value="2022">2022</option>
-                                    <option value="2021">2021</option>
-                                    <option value="2020">2020</option>
-                                    <option value="2019">2019</option>
-                                </select>
+                            <div class="col-12 col-sm-8 col-lg-5">
+                                <label for="curator-cycle-select" class="filter-label"><i class="fa-regular fa-calendar me-1 text-info"></i> Ciclo</label>
+                                <div class="curator-cycle-nav">
+                                    <button type="button" id="curator-cycle-prev" class="curator-nav-btn" title="Semestre anterior" aria-label="Semestre anterior">
+                                        <i class="fa-solid fa-chevron-left"></i>
+                                    </button>
+                                    <select id="curator-cycle-select" class="form-select form-select-sm filter-select text-center" style="height: 34px; font-size: 0.82rem;">
+                                        <option value="" disabled selected>Elegir ciclo...</option>
+                                    </select>
+                                    <button type="button" id="curator-cycle-next" class="curator-nav-btn" title="Semestre siguiente" aria-label="Semestre siguiente">
+                                        <i class="fa-solid fa-chevron-right"></i>
+                                    </button>
+                                </div>
                             </div>
 
-                            <div class="col-7 col-sm-5 col-lg-3">
-                                <label class="filter-label"><i class="fa-solid fa-timeline me-1 text-info"></i> Periodo</label>
-                                <select id="curator-half" class="form-select form-select-sm filter-select">
-                                    <option value="" selected disabled>Elegir periodo...</option>
-                                    <option value="1">1ra Mitad (21 Nov — 20 May)</option>
-                                    <option value="2">2da Mitad (21 May — 20 Nov)</option>
-                                </select>
-                            </div>
-
-                            <div class="col-6 col-sm-2 col-lg-1">
-                                <label class="filter-label"><i class="fa-solid fa-list-ol me-1 text-warning"></i> Meta</label>
-                                <input type="number" id="curator-target-count" class="form-control form-control-sm text-center bg-dark text-white border-secondary border-opacity-30" value="25" min="5" max="50" style="font-size: 0.8rem; height: 32px;" title="Cantidad objetivo de canciones">
-                            </div>
-
-                            <div class="col-6 col-sm-2 col-lg-2 d-flex align-items-center justify-content-end gap-2">
-                                <button id="curator-btn-generate" class="btn btn-sm btn-outline-brand rounded-pill px-3 py-1 fw-semibold w-100 text-nowrap" style="font-size: 0.78rem; height: 32px;">
-                                    <i class="fa-solid fa-wand-magic-sparkles me-1"></i> Generar
-                                </button>
+                            <div class="col-12 col-sm-4 col-lg-2">
+                                <label for="curator-target-count" class="filter-label"><i class="fa-solid fa-list-ol me-1 text-warning"></i> Meta</label>
+                                <div class="curator-stepper">
+                                    <button type="button" id="curator-target-minus" class="curator-stepper-btn" title="Reducir meta" aria-label="Reducir meta">
+                                        <i class="fa-solid fa-minus"></i>
+                                    </button>
+                                    <input type="number" id="curator-target-count" class="curator-stepper-input" value="25" min="5" max="50" inputmode="numeric" title="Cantidad objetivo de canciones">
+                                    <button type="button" id="curator-target-plus" class="curator-stepper-btn" title="Aumentar meta" aria-label="Aumentar meta">
+                                        <i class="fa-solid fa-plus"></i>
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     </div>
 
-                    <!-- Vista Rápida de Semestres -->
+                    <!-- Vista Rápida de Semestres (colapsada por defecto) -->
                     <div id="curator-cycles-overview" class="curator-cycles-panel mb-3">
                         <div class="d-flex align-items-center justify-content-between flex-wrap" style="gap: 8px;">
                             <div class="d-flex align-items-center flex-wrap" style="gap: 8px;">
@@ -696,14 +693,14 @@
                                 <span id="curator-cycles-summary" class="text-secondary" style="font-size: 0.71rem;"></span>
                             </div>
                             <button type="button" id="curator-cycles-toggle" class="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0 text-secondary" style="font-size: 0.69rem;" onclick="toggleCuratorCyclesOverview()">
-                                Ocultar
+                                Mostrar
                             </button>
                         </div>
-                        <div id="curator-cycles-body" class="mt-2">
+                        <div id="curator-registered-variants" class="d-none mt-2 pt-2 border-top border-secondary border-opacity-15 d-flex align-items-center flex-wrap" style="gap: 6px;"></div>
+                        <div id="curator-cycles-body" class="mt-2 d-none">
                             <div id="curator-cycles-grid" class="curator-cycles-grid">
                                 <!-- Injected dynamically -->
                             </div>
-                            <div id="curator-registered-variants" class="d-none mt-2 pt-2 border-top border-secondary border-opacity-15 d-flex align-items-center flex-wrap" style="gap: 6px;"></div>
                         </div>
                     </div>
 
@@ -799,9 +796,6 @@
                                         <small class="text-muted ms-1 d-none d-sm-inline" style="font-size: 0.70rem;">(Arrastra o edita posición)</small>
                                     </div>
                                     <div class="d-flex align-items-center flex-wrap" style="gap: 6px;">
-                                        <span id="curator-draft-status" class="curator-draft-badge is-neutral">
-                                            Sin borrador
-                                        </span>
                                         <span id="curator-counter-badge" class="curator-badge-counter">
                                             0 / 25 en tracklist
                                         </span>

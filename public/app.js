@@ -1417,13 +1417,17 @@ const btnApplyCustomDates = document.getElementById('btn-apply-custom-dates');
 const playlistCuratorModalEl = document.getElementById('playlistCuratorModal');
 const btnOpenCuratorNav = document.getElementById('btn-open-curator-nav');
 const menuOpenCurator = document.getElementById('menu-open-curator');
-const curatorYear = document.getElementById('curator-year');
-const curatorHalf = document.getElementById('curator-half');
+const curatorCycleSelect = document.getElementById('curator-cycle-select');
+const curatorCyclePrev = document.getElementById('curator-cycle-prev');
+const curatorCycleNext = document.getElementById('curator-cycle-next');
+const curatorCycleStateBadge = document.getElementById('curator-cycle-state-badge');
 const curatorPlaylistName = document.getElementById('curator-playlist-name');
 const curatorBtnSaveCloud = document.getElementById('curator-btn-save-cloud');
+const curatorBtnSaveCloudLabel = document.getElementById('curator-btn-save-cloud-label');
 const curatorTargetCount = document.getElementById('curator-target-count');
+const curatorTargetMinus = document.getElementById('curator-target-minus');
+const curatorTargetPlus = document.getElementById('curator-target-plus');
 const curatorExcludePast = document.getElementById('curator-exclude-past');
-const curatorBtnGenerate = document.getElementById('curator-btn-generate');
 const curatorPeriodBadge = document.getElementById('curator-period-badge');
 const curatorCounterBadge = document.getElementById('curator-counter-badge');
 const curatorTabSelected = document.getElementById('curator-tab-selected');
@@ -7845,9 +7849,77 @@ function getAllSavedCuratorDrafts() {
     return mergeCuratorDraftMaps(profileDrafts, localDrafts);
 }
 
+function getSelectedCuratorCycleParts() {
+    const raw = String(curatorCycleSelect?.value || '').trim();
+    const match = /^(\d{4})-([12])$/.exec(raw);
+    if (match) {
+        return { year: match[1], half: match[2] };
+    }
+    return {
+        year: String(curatorCurrentCycleInfo.year || ''),
+        half: String(curatorCurrentCycleInfo.half || '')
+    };
+}
+
+function setSelectedCuratorCycleParts(year, half) {
+    if (!curatorCycleSelect || !year || !half) return;
+    const key = `${year}-${half}`;
+    if (!Array.from(curatorCycleSelect.options).some(o => o.value === key)) {
+        const opt = document.createElement('option');
+        opt.value = key;
+        opt.textContent = `${year} · ${half === '1' ? '1ra Mitad' : '2da Mitad'}`;
+        curatorCycleSelect.appendChild(opt);
+    }
+    curatorCycleSelect.value = key;
+    syncCuratorCycleNavButtons();
+}
+
+function getCuratorPlaylistNameStorageKey(year = '', half = '') {
+    const y = year || curatorCurrentCycleInfo.year || '';
+    const h = half || curatorCurrentCycleInfo.half || '';
+    return y && h ? `curator_playlist_name_${y}-${h}` : 'curator_playlist_name';
+}
+
+function readStoredCuratorPlaylistName(year = '', half = '') {
+    const y = year || curatorCurrentCycleInfo.year || '';
+    const h = half || curatorCurrentCycleInfo.half || '';
+    if (!y || !h) return '';
+    try {
+        return (localStorage.getItem(getCuratorPlaylistNameStorageKey(y, h)) || '').trim();
+    } catch {
+        return '';
+    }
+}
+
+function writeStoredCuratorPlaylistName(name, year = '', half = '') {
+    const y = year || curatorCurrentCycleInfo.year || '';
+    const h = half || curatorCurrentCycleInfo.half || '';
+    if (!y || !h) return;
+    try {
+        const key = getCuratorPlaylistNameStorageKey(y, h);
+        const trimmed = String(name || '').trim();
+        if (trimmed) localStorage.setItem(key, trimmed);
+        else localStorage.removeItem(key);
+    } catch {}
+}
+
+function isAutoDefaultCuratorPlaylistName(name) {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) return true;
+    return trimmed === 'Mi Tracklist' || /^Top \d{4} - (1ra|2da) Mitad$/.test(trimmed);
+}
+
+function syncCuratorTargetStepperButtons() {
+    if (!curatorTargetCount) return;
+    const val = parseInt(curatorTargetCount.value, 10) || 25;
+    if (curatorTargetMinus) curatorTargetMinus.disabled = val <= 5;
+    if (curatorTargetPlus) curatorTargetPlus.disabled = val >= 50;
+}
+
 function getSavedCuratorDraft(year = '', half = '') {
-    const y = year || curatorCurrentCycleInfo.year || curatorYear?.value || '';
-    const h = half || curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    const sel = getSelectedCuratorCycleParts();
+    const y = year || curatorCurrentCycleInfo.year || sel.year || '';
+    const h = half || curatorCurrentCycleInfo.half || sel.half || '';
     if (!y || !h) return null;
     const cycleKey = `${y}-${h}`;
     const all = getAllSavedCuratorDrafts();
@@ -7858,8 +7930,11 @@ function updateCuratorDraftStatusUI() {
     const badgeEl = curatorDraftStatus || document.getElementById('curator-draft-status');
     const saveBtn = curatorBtnSaveDraft || document.getElementById('curator-btn-save-draft');
     const deleteBtn = curatorBtnDeleteDraft || document.getElementById('curator-btn-delete-draft');
-    const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
-    const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    const molvaBtn = curatorBtnSaveCloud || document.getElementById('curator-btn-save-cloud');
+    const molvaLabel = curatorBtnSaveCloudLabel || document.getElementById('curator-btn-save-cloud-label');
+    const sel = getSelectedCuratorCycleParts();
+    const year = curatorCurrentCycleInfo.year || sel.year || '';
+    const half = curatorCurrentCycleInfo.half || sel.half || '';
     const savedDraft = getSavedCuratorDraft(year, half);
     const hasSavedEntry = Boolean(savedDraft);
     const hasSavedForCycle = Boolean(
@@ -7893,6 +7968,18 @@ function updateCuratorDraftStatusUI() {
         }
     }
 
+    if (molvaBtn) {
+        const hasTracks = Array.isArray(curatorSelectedTracks) && curatorSelectedTracks.length > 0;
+        molvaBtn.disabled = !hasTracks || isCloudSyncing;
+        const isUpdatingExisting = Boolean(curatorActiveRegisteredPlaylistId);
+        if (molvaLabel) {
+            molvaLabel.textContent = isUpdatingExisting ? 'Actualizar en Molva' : 'Guardar en Molva';
+        }
+        molvaBtn.title = !hasTracks
+            ? 'Agrega al menos una canción a Mi Tracklist para guardar en Molva'
+            : (isUpdatingExisting ? 'Actualizar esta playlist en Molva (Supabase)' : 'Publicar este tracklist en Molva (Supabase)');
+    }
+
     if (saveBtn) {
         saveBtn.disabled = curatorDraftSaving;
         if (curatorDraftDirty) {
@@ -7914,8 +8001,9 @@ function updateCuratorDraftStatusUI() {
 }
 
 function getRegisteredPlaylistsForCycle(year = '', half = '') {
-    const y = year || curatorCurrentCycleInfo.year || curatorYear?.value || '';
-    const h = half || curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    const sel = getSelectedCuratorCycleParts();
+    const y = year || curatorCurrentCycleInfo.year || sel.year || '';
+    const h = half || curatorCurrentCycleInfo.half || sel.half || '';
     if (!y || !h || !Array.isArray(curatorSavedPlaylists)) return [];
 
     return curatorSavedPlaylists
@@ -7949,13 +8037,14 @@ function applyRegisteredPlaylistRow(row, year, half) {
     const resolvedName = regName || fallbackName;
     if (curatorPlaylistName && resolvedName) {
         curatorPlaylistName.value = resolvedName;
-        localStorage.setItem('curator_playlist_name', resolvedName);
+        writeStoredCuratorPlaylistName(resolvedName, year, half);
     }
 
     const regTarget = parseInt(row.target_count, 10) ||
         (Array.isArray(row.selected_tracks) && row.selected_tracks.length > 0 ? row.selected_tracks.length : 25);
     if (curatorTargetCount) {
-        curatorTargetCount.value = regTarget;
+        curatorTargetCount.value = Math.max(5, Math.min(50, regTarget));
+        syncCuratorTargetStepperButtons();
     }
 
     curatorSelectedTracks = (Array.isArray(row.selected_tracks) ? row.selected_tracks : [])
@@ -7997,9 +8086,14 @@ function applySavedOrRegisteredCycleState(year, half, preferredPlaylistId = '') 
     }
 
     curatorSelectedTracks = [];
-    if (curatorTargetCount) curatorTargetCount.value = 25;
-    if (curatorPlaylistName) curatorPlaylistName.value = '';
-    updateCuratorDefaultNameSuggestion();
+    if (curatorTargetCount) {
+        curatorTargetCount.value = 25;
+        syncCuratorTargetStepperButtons();
+    }
+    if (curatorPlaylistName) {
+        curatorPlaylistName.value = readStoredCuratorPlaylistName(year, half);
+    }
+    updateCuratorDefaultNameSuggestion(year, half);
     curatorDraftDirty = false;
     curatorDraftErrorMsg = '';
     updateCuratorDraftStatusUI();
@@ -8016,12 +8110,18 @@ function applySavedDraftForCycle(year, half) {
         return false;
     }
 
-    if (curatorPlaylistName && typeof draft.playlistName === 'string' && draft.playlistName.trim()) {
-        curatorPlaylistName.value = draft.playlistName.trim();
-        localStorage.setItem('curator_playlist_name', curatorPlaylistName.value);
+    if (curatorPlaylistName) {
+        if (typeof draft.playlistName === 'string' && draft.playlistName.trim()) {
+            curatorPlaylistName.value = draft.playlistName.trim();
+            writeStoredCuratorPlaylistName(curatorPlaylistName.value, year, half);
+        } else {
+            curatorPlaylistName.value = readStoredCuratorPlaylistName(year, half);
+            updateCuratorDefaultNameSuggestion(year, half);
+        }
     }
     if (curatorTargetCount && draft.targetCount) {
-        curatorTargetCount.value = draft.targetCount;
+        curatorTargetCount.value = Math.max(5, Math.min(50, parseInt(draft.targetCount, 10) || 25));
+        syncCuratorTargetStepperButtons();
     }
     if (curatorExcludePast && typeof draft.excludePast === 'boolean') {
         curatorExcludePast.checked = draft.excludePast;
@@ -8035,10 +8135,11 @@ function applySavedDraftForCycle(year, half) {
 }
 
 async function saveCuratorDraft({ silent = false } = {}) {
-    const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
-    const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    const sel = getSelectedCuratorCycleParts();
+    const year = curatorCurrentCycleInfo.year || sel.year || '';
+    const half = curatorCurrentCycleInfo.half || sel.half || '';
     if (!year || !half) {
-        if (!silent) alert('Selecciona primero un año y un periodo antes de guardar tu borrador.');
+        if (!silent) alert('Selecciona primero un ciclo antes de guardar tu borrador.');
         return false;
     }
     if (curatorDraftSaving) return false;
@@ -8111,8 +8212,9 @@ async function saveCuratorDraft({ silent = false } = {}) {
 }
 
 async function deleteCuratorDraft() {
-    const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
-    const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    const sel = getSelectedCuratorCycleParts();
+    const year = curatorCurrentCycleInfo.year || sel.year || '';
+    const half = curatorCurrentCycleInfo.half || sel.half || '';
     if (!year || !half) return false;
     const cycleKey = `${year}-${half}`;
     const saved = getSavedCuratorDraft(year, half);
@@ -8336,39 +8438,107 @@ function isUpcomingCuratorCycle(year, half) {
     return String(year) === upcoming.year && String(half) === upcoming.half;
 }
 
-function syncCuratorCycleSelectors() {
+function getCuratorCycleList() {
     const upcoming = getUpcomingCuratorCycle();
     const maxYear = parseInt(upcoming.year, 10);
-
-    if (curatorYear) {
-        const existingValues = new Set(Array.from(curatorYear.options).map(o => o.value));
-        if (!existingValues.has(String(maxYear))) {
-            const opt = document.createElement('option');
-            opt.value = String(maxYear);
-            opt.textContent = `${maxYear} (Próxima)`;
-            const firstRealOpt = curatorYear.querySelector('option[value]:not([value=""])');
-            if (firstRealOpt) curatorYear.insertBefore(opt, firstRealOpt);
-            else curatorYear.appendChild(opt);
+    const list = [];
+    for (let y = maxYear; y >= 2019; y--) {
+        for (const h of ['2', '1']) {
+            if (y === maxYear && Number(h) > Number(upcoming.half)) continue;
+            const isNext = String(y) === upcoming.year && h === upcoming.half;
+            list.push({
+                year: String(y),
+                half: h,
+                key: `${y}-${h}`,
+                label: `${y} · ${h === '1' ? '1ra Mitad' : '2da Mitad'}${isNext ? ' · Próxima' : ''}`,
+                isUpcoming: isNext
+            });
         }
-        Array.from(curatorYear.options).forEach(opt => {
-            if (!opt.value) return;
-            opt.textContent = opt.value === upcoming.year ? `${opt.value} (Próxima)` : opt.value;
-        });
     }
+    return list;
+}
 
-    if (curatorHalf) {
-        const selectedYear = curatorYear?.value || '';
-        Array.from(curatorHalf.options).forEach(opt => {
-            if (opt.value === '1') {
-                opt.textContent = (selectedYear === upcoming.year && upcoming.half === '1')
-                    ? '1ra Mitad (21 Nov — 20 May) · Próxima'
-                    : '1ra Mitad (21 Nov — 20 May)';
-            } else if (opt.value === '2') {
-                opt.textContent = (selectedYear === upcoming.year && upcoming.half === '2')
-                    ? '2da Mitad (21 May — 20 Nov) · Próxima'
-                    : '2da Mitad (21 May — 20 Nov)';
-            }
-        });
+function syncCuratorCycleNavButtons() {
+    const cycles = getCuratorCycleList();
+    const { year, half } = getSelectedCuratorCycleParts();
+    const currentKey = year && half ? `${year}-${half}` : '';
+    const idx = cycles.findIndex(c => c.key === currentKey);
+    // Lista ordenada de más reciente (0) a más antiguo (length - 1)
+    if (curatorCyclePrev) {
+        curatorCyclePrev.disabled = idx === -1 || idx >= cycles.length - 1;
+    }
+    if (curatorCycleNext) {
+        curatorCycleNext.disabled = idx <= 0;
+    }
+}
+
+function syncCuratorCycleSelectors() {
+    const currentKey = curatorCycleSelect?.value ||
+        (curatorCurrentCycleInfo.year && curatorCurrentCycleInfo.half
+            ? `${curatorCurrentCycleInfo.year}-${curatorCurrentCycleInfo.half}`
+            : '');
+
+    if (curatorCycleSelect) {
+        const cycles = getCuratorCycleList();
+        const existingValues = Array.from(curatorCycleSelect.options).map(o => o.value).filter(Boolean);
+        const nextValues = cycles.map(c => c.key);
+        const needsRebuild = existingValues.length !== nextValues.length ||
+            existingValues.some((v, i) => v !== nextValues[i]);
+
+        if (needsRebuild) {
+            curatorCycleSelect.innerHTML = cycles.map(c =>
+                `<option value="${c.key}">${c.label}</option>`
+            ).join('');
+        } else {
+            cycles.forEach(c => {
+                const opt = Array.from(curatorCycleSelect.options).find(o => o.value === c.key);
+                if (opt && opt.textContent !== c.label) opt.textContent = c.label;
+            });
+        }
+
+        if (currentKey && nextValues.includes(currentKey)) {
+            curatorCycleSelect.value = currentKey;
+        }
+    }
+    syncCuratorCycleNavButtons();
+}
+
+function stepCuratorCycle(direction) {
+    const cycles = getCuratorCycleList();
+    const { year, half } = getSelectedCuratorCycleParts();
+    const currentKey = year && half ? `${year}-${half}` : '';
+    const idx = cycles.findIndex(c => c.key === currentKey);
+    if (idx === -1) return;
+    // direction: -1 => más antiguo (idx + 1), +1 => más reciente (idx - 1)
+    const nextIdx = direction < 0 ? idx + 1 : idx - 1;
+    if (nextIdx < 0 || nextIdx >= cycles.length) return;
+    const target = cycles[nextIdx];
+    setSelectedCuratorCycleParts(target.year, target.half);
+    handleCuratorCycleSelectorChange();
+}
+
+function applyCuratorTargetCountValue(rawValue, { clamp = true, markDirty = true } = {}) {
+    if (!curatorTargetCount) return;
+    let parsed = parseInt(rawValue, 10);
+    if (!Number.isFinite(parsed)) {
+        if (!clamp) return;
+        parsed = 25;
+    }
+    if (clamp) {
+        parsed = Math.max(5, Math.min(50, parsed));
+        curatorTargetCount.value = String(parsed);
+    }
+    syncCuratorTargetStepperButtons();
+    renderCuratorView();
+    if (markDirty) {
+        const { year, half } = getSelectedCuratorCycleParts();
+        const effY = curatorCurrentCycleInfo.year || year || '';
+        const effH = curatorCurrentCycleInfo.half || half || '';
+        const savedDraft = getSavedCuratorDraft(effY, effH);
+        const hasSaved = Boolean(effY && effH && savedDraft?.cycleKey === `${effY}-${effH}`);
+        if (curatorSelectedTracks.length > 0 || hasSaved) {
+            markCuratorDraftChanged();
+        }
     }
 }
 
@@ -8381,30 +8551,23 @@ async function initCuratorSectionIfNeeded() {
         initCuratorEvents();
     }
     syncCuratorCycleSelectors();
+    syncCuratorTargetStepperButtons();
 
     const autosaveToggle = curatorDraftAutosave || document.getElementById('curator-draft-autosave');
     if (autosaveToggle) {
         autosaveToggle.checked = curatorDraftAutoSave;
     }
 
-    if (curatorPlaylistName && !curatorPlaylistName.value) {
-        const cached = localStorage.getItem('curator_playlist_name');
-        if (cached) {
-            curatorPlaylistName.value = cached;
-        } else {
-            updateCuratorDefaultNameSuggestion();
-        }
-    }
-    let year = curatorYear?.value || '';
-    let half = curatorHalf?.value || '';
+    let { year, half } = getSelectedCuratorCycleParts();
     if (!year || !half) {
         const upcoming = getUpcomingCuratorCycle();
         year = upcoming.year;
         half = upcoming.half;
-        if (curatorYear) curatorYear.value = year;
-        if (curatorHalf) curatorHalf.value = half;
-        syncCuratorCycleSelectors();
-        updateCuratorDefaultNameSuggestion();
+        setSelectedCuratorCycleParts(year, half);
+        if (curatorPlaylistName) {
+            curatorPlaylistName.value = readStoredCuratorPlaylistName(year, half);
+        }
+        updateCuratorDefaultNameSuggestion(year, half);
         await Promise.all([
             pullProfileFromCloud().catch(() => {}),
             loadUsedPlaylistTracksFromSupabase(),
@@ -8413,6 +8576,10 @@ async function initCuratorSectionIfNeeded() {
         const hasCycleState = applySavedOrRegisteredCycleState(year, half);
         await loadCuratorCandidates(false, hasCycleState);
     } else {
+        if (curatorPlaylistName && !curatorPlaylistName.value) {
+            curatorPlaylistName.value = readStoredCuratorPlaylistName(year, half);
+            updateCuratorDefaultNameSuggestion(year, half);
+        }
         loadUsedPlaylistTracksFromSupabase().then(() => {
             if (!curatorDraftDirty && curatorSelectedTracks.length === 0) {
                 const hasCycleState = applySavedOrRegisteredCycleState(year, half, curatorActiveRegisteredPlaylistId || '');
@@ -8429,31 +8596,29 @@ async function initCuratorSectionIfNeeded() {
 window.openPlaylistCurator = openPlaylistCurator;
 window.openPlaylistCuratorModal = openPlaylistCurator;
 
-function updateCuratorDefaultNameSuggestion() {
+function updateCuratorDefaultNameSuggestion(yearOverride = '', halfOverride = '') {
     if (!curatorPlaylistName) return;
     const currentVal = (curatorPlaylistName.value || '').trim();
-    const year = curatorYear?.value || '';
-    const half = curatorHalf?.value || '';
+    const sel = getSelectedCuratorCycleParts();
+    const year = yearOverride || sel.year || '';
+    const half = halfOverride || sel.half || '';
     if (year && half) {
         const suggestion = `Top ${year} - ${half === '1' ? '1ra Mitad' : '2da Mitad'}`;
-        if (!currentVal || currentVal.startsWith('Top 20') || currentVal === 'Mi Tracklist') {
+        if (isAutoDefaultCuratorPlaylistName(currentVal)) {
             curatorPlaylistName.value = suggestion;
-            localStorage.setItem('curator_playlist_name', suggestion);
+            writeStoredCuratorPlaylistName(suggestion, year, half);
         }
     }
 }
 
-function handleCuratorCycleSelectorChange(isYearChange) {
-    const newYear = curatorYear?.value || '';
-    const newHalf = curatorHalf?.value || '';
+function handleCuratorCycleSelectorChange() {
+    const { year: newYear, half: newHalf } = getSelectedCuratorCycleParts();
     const prevYear = curatorCurrentCycleInfo.year || '';
     const prevHalf = curatorCurrentCycleInfo.half || '';
 
     if (curatorDraftDirty && curatorSelectedTracks.length > 0 && prevYear && prevHalf && (newYear !== prevYear || newHalf !== prevHalf)) {
         if (!confirm('Tienes cambios sin guardar en tu borrador actual. ¿Deseas cambiar de etapa sin guardarlos?')) {
-            if (isYearChange && curatorYear && prevYear) curatorYear.value = prevYear;
-            if (!isYearChange && curatorHalf && prevHalf) curatorHalf.value = prevHalf;
-            syncCuratorCycleSelectors();
+            setSelectedCuratorCycleParts(prevYear, prevHalf);
             return;
         }
     }
@@ -8467,15 +8632,12 @@ function handleCuratorCycleSelectorChange(isYearChange) {
 
 function initCuratorEvents() {
     if (curatorPlaylistName) {
-        const cached = localStorage.getItem('curator_playlist_name');
-        if (cached && !curatorPlaylistName.value) {
-            curatorPlaylistName.value = cached;
-        }
         curatorPlaylistName.addEventListener('input', () => {
-            localStorage.setItem('curator_playlist_name', curatorPlaylistName.value.trim());
-            const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
-            const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
-            const savedDraft = getSavedCuratorDraft();
+            const sel = getSelectedCuratorCycleParts();
+            const year = curatorCurrentCycleInfo.year || sel.year || '';
+            const half = curatorCurrentCycleInfo.half || sel.half || '';
+            writeStoredCuratorPlaylistName(curatorPlaylistName.value.trim(), year, half);
+            const savedDraft = getSavedCuratorDraft(year, half);
             const hasSaved = Boolean(year && half && savedDraft?.cycleKey === `${year}-${half}`);
             if (curatorSelectedTracks.length > 0 || hasSaved) {
                 markCuratorDraftChanged();
@@ -8503,22 +8665,23 @@ function initCuratorEvents() {
             }
         });
     }
-    if (curatorBtnGenerate) {
-        curatorBtnGenerate.addEventListener('click', generateCuratorSelection);
+    if (curatorCycleSelect) {
+        curatorCycleSelect.addEventListener('change', () => handleCuratorCycleSelectorChange());
     }
-    if (curatorYear) {
-        curatorYear.addEventListener('change', () => handleCuratorCycleSelectorChange(true));
+    if (curatorCyclePrev) {
+        curatorCyclePrev.addEventListener('click', () => stepCuratorCycle(-1));
     }
-    if (curatorHalf) {
-        curatorHalf.addEventListener('change', () => handleCuratorCycleSelectorChange(false));
+    if (curatorCycleNext) {
+        curatorCycleNext.addEventListener('click', () => stepCuratorCycle(1));
     }
     if (curatorExcludePast) {
         curatorExcludePast.addEventListener('change', () => {
             if (typeof clearBenchSelection === 'function') clearBenchSelection();
             renderCuratorView();
-            const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
-            const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
-            const savedDraft = getSavedCuratorDraft();
+            const sel = getSelectedCuratorCycleParts();
+            const year = curatorCurrentCycleInfo.year || sel.year || '';
+            const half = curatorCurrentCycleInfo.half || sel.half || '';
+            const savedDraft = getSavedCuratorDraft(year, half);
             const hasSaved = Boolean(year && half && savedDraft?.cycleKey === `${year}-${half}`);
             if (curatorSelectedTracks.length > 0 || hasSaved) {
                 markCuratorDraftChanged();
@@ -8526,18 +8689,26 @@ function initCuratorEvents() {
         });
     }
     if (curatorTargetCount) {
-        curatorTargetCount.addEventListener('change', () => {
-            const newTarget = parseInt(curatorTargetCount.value, 10) || 25;
-            if (newTarget < 5) curatorTargetCount.value = 5;
-            if (newTarget > 50) curatorTargetCount.value = 50;
-            renderCuratorView();
-            const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
-            const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
-            const savedDraft = getSavedCuratorDraft();
-            const hasSaved = Boolean(year && half && savedDraft?.cycleKey === `${year}-${half}`);
-            if (curatorSelectedTracks.length > 0 || hasSaved) {
-                markCuratorDraftChanged();
+        curatorTargetCount.addEventListener('input', () => {
+            const parsed = parseInt(curatorTargetCount.value, 10);
+            if (Number.isFinite(parsed) && parsed >= 5 && parsed <= 50) {
+                applyCuratorTargetCountValue(parsed, { clamp: false, markDirty: true });
             }
+        });
+        curatorTargetCount.addEventListener('change', () => {
+            applyCuratorTargetCountValue(curatorTargetCount.value, { clamp: true, markDirty: true });
+        });
+    }
+    if (curatorTargetMinus) {
+        curatorTargetMinus.addEventListener('click', () => {
+            const current = parseInt(curatorTargetCount?.value, 10) || 25;
+            applyCuratorTargetCountValue(current - 1, { clamp: true, markDirty: true });
+        });
+    }
+    if (curatorTargetPlus) {
+        curatorTargetPlus.addEventListener('click', () => {
+            const current = parseInt(curatorTargetCount?.value, 10) || 25;
+            applyCuratorTargetCountValue(current + 1, { clamp: true, markDirty: true });
         });
     }
 
@@ -8606,8 +8777,7 @@ function getCuratorTrackStagePlays(track, targetYear, targetHalf) {
 }
 
 async function loadCuratorCandidates(autoSelect = true, preserveSelected = false) {
-    const year = curatorYear?.value || '';
-    const half = curatorHalf?.value || '';
+    const { year, half } = getSelectedCuratorCycleParts();
 
     if (!year || !half) {
         curatorCurrentCycleInfo = {
@@ -8799,21 +8969,6 @@ async function loadCuratorCandidates(autoSelect = true, preserveSelected = false
     renderCuratorView();
 }
 
-async function generateCuratorSelection() {
-    const year = curatorYear?.value || '';
-    const half = curatorHalf?.value || '';
-    if (!year || !half) {
-        alert('Por favor selecciona primero un año y un periodo (1ra o 2da mitad) en los selectores superiores.');
-        return;
-    }
-    if (curatorSelectedTracks.length > 0) {
-        if (!confirm('Ya tienes canciones seleccionadas en Mi Tracklist. ¿Deseas reemplazarlas con la selección automática?')) {
-            return;
-        }
-    }
-    await loadCuratorCandidates(true);
-    markCuratorDraftChanged();
-}
 
 // ====================================================
 // HACEDOR DE TRACKLIST / CURADOR: DRAG & DROP & SELECCIÓN
@@ -9108,7 +9263,8 @@ function renderCuratorUpcomingPanel() {
     const isUpcoming = isUpcomingCuratorCycle(year, half);
 
     if (titleEl) {
-        titleEl.textContent = isUpcoming ? 'Próxima Playlist · Top 25' : 'Candidatas del Periodo';
+        const currentTarget = parseInt(curatorTargetCount?.value, 10) || 25;
+        titleEl.textContent = isUpcoming ? `Próxima Playlist · Top ${currentTarget}` : 'Candidatas del Periodo';
     }
     if (iconEl) {
         iconEl.className = isUpcoming ? 'fa-solid fa-bolt text-purple' : 'fa-solid fa-box-archive text-purple opacity-75';
@@ -9168,7 +9324,7 @@ function renderCuratorUpcomingPanel() {
     }
 }
 
-let curatorCyclesCollapsed = false;
+let curatorCyclesCollapsed = true;
 
 window.toggleCuratorCyclesOverview = function() {
     curatorCyclesCollapsed = !curatorCyclesCollapsed;
@@ -9180,14 +9336,14 @@ window.toggleCuratorCyclesOverview = function() {
 
 window.selectCuratorCycle = function(year, half) {
     if (!year || !half) return;
-    if (curatorYear) curatorYear.value = String(year);
-    if (curatorHalf) curatorHalf.value = String(half);
-    handleCuratorCycleSelectorChange(false);
+    setSelectedCuratorCycleParts(String(year), String(half));
+    handleCuratorCycleSelectorChange();
 };
 
 window.selectRegisteredMolvaPlaylist = function(playlistId) {
-    const year = curatorCurrentCycleInfo.year || curatorYear?.value || '';
-    const half = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    const sel = getSelectedCuratorCycleParts();
+    const year = curatorCurrentCycleInfo.year || sel.year || '';
+    const half = curatorCurrentCycleInfo.half || sel.half || '';
     if (!year || !half || !playlistId) return;
     if (curatorDraftDirty && curatorSelectedTracks.length > 0) {
         if (!confirm('Tienes cambios sin guardar. ¿Deseas cargar esta playlist de Molva?')) {
@@ -9208,8 +9364,9 @@ function renderCuratorCyclesOverview() {
 
     const upcoming = getUpcomingCuratorCycle();
     const maxYear = parseInt(upcoming.year, 10);
-    const activeYear = curatorCurrentCycleInfo.year || curatorYear?.value || '';
-    const activeHalf = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+    const sel = getSelectedCuratorCycleParts();
+    const activeYear = curatorCurrentCycleInfo.year || sel.year || '';
+    const activeHalf = curatorCurrentCycleInfo.half || sel.half || '';
     const allDrafts = getAllSavedCuratorDrafts();
 
     const molvaByCycle = new Map();
@@ -9309,8 +9466,24 @@ function renderCuratorCyclesOverview() {
 
 function renderCuratorView() {
     if (curatorPeriodBadge) {
-        curatorPeriodBadge.innerHTML = `<i class="fa-regular fa-clock me-1"></i> ${curatorCurrentCycleInfo.periodStr}`;
+        const periodText = curatorCurrentCycleInfo.periodStr || 'Sin periodo seleccionado';
+        curatorPeriodBadge.innerHTML = `<i class="fa-regular fa-clock me-1"></i> ${periodText}`;
     }
+    if (curatorCycleStateBadge) {
+        const { year, half } = curatorCurrentCycleInfo;
+        if (year && half) {
+            const isUpcoming = isUpcomingCuratorCycle(year, half);
+            curatorCycleStateBadge.classList.remove('d-none', 'is-upcoming', 'is-closed');
+            curatorCycleStateBadge.classList.add(isUpcoming ? 'is-upcoming' : 'is-closed');
+            curatorCycleStateBadge.innerHTML = isUpcoming
+                ? '<i class="fa-solid fa-bolt"></i> Próximo'
+                : '<i class="fa-regular fa-calendar-check"></i> Cerrado';
+        } else {
+            curatorCycleStateBadge.classList.add('d-none');
+        }
+    }
+    syncCuratorTargetStepperButtons();
+    syncCuratorCycleNavButtons();
 
     const targetCount = parseInt(curatorTargetCount?.value, 10) || 25;
     const selectedCount = curatorSelectedTracks.length;
@@ -9400,12 +9573,9 @@ function renderCuratorSelectedList() {
                     <i class="fa-solid fa-compact-disc fs-3"></i>
                 </div>
                 <div class="fw-bold text-white mb-1" style="font-size: 0.90rem;">Tu tracklist está vacío</div>
-                <div class="small text-muted mb-3" style="max-width: 360px; margin: 0 auto; font-size: 0.74rem;">
-                    Arrastra canciones aquí desde el banco, marca casillas para añadir en bloque, o presiona <b>"Generar tracklist"</b> para autocompletar con los temas más escuchados.
+                <div class="small text-muted mb-0" style="max-width: 360px; margin: 0 auto; font-size: 0.74rem;">
+                    Arrastra canciones aquí desde la columna de candidatas, usa el botón <b>"+"</b> o marca varias casillas para añadirlas en bloque.
                 </div>
-                <button type="button" class="btn btn-sm btn-brand rounded-pill px-3 py-1 fw-semibold" onclick="generateCuratorSelection()" style="font-size: 0.76rem;">
-                    <i class="fa-solid fa-wand-magic-sparkles me-1"></i> Generar tracklist automático
-                </button>
             </div>
         `;
         return;
@@ -9709,7 +9879,7 @@ async function copyCuratorPlaylistText() {
 
     const { year, half, periodStr } = curatorCurrentCycleInfo;
     const halfName = half === '1' ? '1ra Mitad (Ene-May)' : '2da Mitad (Jun-Nov)';
-    const customName = (curatorPlaylistName?.value || localStorage.getItem('curator_playlist_name') || '').trim();
+    const customName = (curatorPlaylistName?.value || readStoredCuratorPlaylistName(year, half)).trim();
     const title = customName || (year && half ? `Mi Playlist ${year} - ${halfName}` : 'Mi Playlist Curada');
 
     let text = `🎵 ${title}\n📅 Periodo: ${periodStr}\n\n`;
@@ -9742,7 +9912,7 @@ async function createCuratorSpotifyPlaylist() {
 
     const { year, half, periodStr } = curatorCurrentCycleInfo;
     const halfName = half === '1' ? '1ra Mitad' : '2da Mitad';
-    const customName = (curatorPlaylistName?.value || localStorage.getItem('curator_playlist_name') || '').trim();
+    const customName = (curatorPlaylistName?.value || readStoredCuratorPlaylistName(year, half)).trim();
     const playlistTitle = customName || (year && half ? `Top ${year} - ${halfName} (SpotiTracker)` : 'Top Curada (SpotiTracker)');
 
     try {
@@ -9956,10 +10126,11 @@ async function openGoogleDriveModal() {
 
 async function promptAndSaveCuratorToCloud() {
     if (isCloudSyncing) return;
-    const year = curatorYear?.value || curatorCurrentCycleInfo.year || '';
-    const half = curatorHalf?.value || curatorCurrentCycleInfo.half || '';
+    const sel = getSelectedCuratorCycleParts();
+    const year = sel.year || curatorCurrentCycleInfo.year || '';
+    const half = sel.half || curatorCurrentCycleInfo.half || '';
     if (!year || !half) {
-        alert('Selecciona primero un año y un periodo antes de guardar en Molva.');
+        alert('Selecciona primero un ciclo antes de guardar en Molva.');
         return;
     }
     if (!Array.isArray(curatorSelectedTracks) || curatorSelectedTracks.length === 0) {
@@ -9968,19 +10139,24 @@ async function promptAndSaveCuratorToCloud() {
     }
 
     const halfLabel = half === '1' ? '1ra Mitad' : '2da Mitad';
+    const isUpdating = Boolean(curatorActiveRegisteredPlaylistId);
     let finalName = (curatorPlaylistName?.value || '').trim();
     if (!finalName) {
-        const enteredName = prompt('Nombre para guardar este tracklist en Molva:', `Top ${year} - ${halfLabel}`);
+        const enteredName = prompt(
+            isUpdating ? 'Nombre para actualizar este tracklist en Molva:' : 'Nombre para guardar este tracklist en Molva:',
+            `Top ${year} - ${halfLabel}`
+        );
         if (enteredName === null) return;
         finalName = enteredName.trim() || `Top ${year} - ${halfLabel}`;
         if (curatorPlaylistName) curatorPlaylistName.value = finalName;
     } else {
-        if (!confirm(`¿Guardar "${finalName}" (${year} · ${halfLabel}, ${curatorSelectedTracks.length} canciones) en Molva?`)) {
+        const actionVerb = isUpdating ? 'Actualizar' : 'Guardar';
+        if (!confirm(`¿${actionVerb} "${finalName}" (${year} · ${halfLabel}, ${curatorSelectedTracks.length} canciones) en Molva?`)) {
             return;
         }
     }
 
-    localStorage.setItem('curator_playlist_name', finalName);
+    writeStoredCuratorPlaylistName(finalName, year, half);
     await saveToCloudDatabase(false, finalName);
 }
 
@@ -9988,14 +10164,16 @@ async function saveToCloudDatabase(isSilent = false, customName = '') {
     if (isCloudSyncing) return false;
     try {
         isCloudSyncing = true;
+        updateCuratorDraftStatusUI();
         updateCloudUI('syncing', 'Guardando...');
 
-        const playlistName = (customName || curatorPlaylistName?.value || localStorage.getItem('curator_playlist_name') || '').trim() || (curatorCurrentCycleInfo.year ? `Top ${curatorCurrentCycleInfo.year} - ${curatorCurrentCycleInfo.half === '1' ? '1ra Mitad' : '2da Mitad'}` : 'Mi Tracklist');
-        localStorage.setItem('curator_playlist_name', playlistName);
+        const sel = getSelectedCuratorCycleParts();
+        const cycleYear = curatorCurrentCycleInfo.year || sel.year || '';
+        const cycleHalf = curatorCurrentCycleInfo.half || sel.half || '';
+        const playlistName = (customName || curatorPlaylistName?.value || readStoredCuratorPlaylistName(cycleYear, cycleHalf)).trim() || (cycleYear ? `Top ${cycleYear} - ${cycleHalf === '1' ? '1ra Mitad' : '2da Mitad'}` : 'Mi Tracklist');
+        writeStoredCuratorPlaylistName(playlistName, cycleYear, cycleHalf);
         if (curatorPlaylistName && !curatorPlaylistName.value) curatorPlaylistName.value = playlistName;
 
-        const cycleYear = curatorCurrentCycleInfo.year || (curatorYear?.value || '');
-        const cycleHalf = curatorCurrentCycleInfo.half || (curatorHalf?.value || '');
         const rowId = cycleYear && cycleHalf ? `cycle-${cycleYear}-${cycleHalf}` : 'default';
 
         const payload = {
@@ -10044,6 +10222,7 @@ async function saveToCloudDatabase(isSilent = false, customName = '') {
         if (savedOk) {
             const nowIso = new Date().toISOString();
             localStorage.setItem(CLOUD_LAST_SYNC_KEY, nowIso);
+            curatorActiveRegisteredPlaylistId = rowId;
             await loadUsedPlaylistTracksFromSupabase(true).catch(() => {});
             renderCuratorCyclesOverview();
             updateCloudUI('active', 'Nube Sincronizada');
@@ -10065,6 +10244,7 @@ async function saveToCloudDatabase(isSilent = false, customName = '') {
         }
     } finally {
         isCloudSyncing = false;
+        updateCuratorDraftStatusUI();
         setTimeout(() => updateCloudUI('active'), 2000);
     }
     return false;
@@ -10088,9 +10268,13 @@ async function loadFromCloudDatabase() {
             const row = Array.isArray(data) ? data[0] : data;
             if (row && Array.isArray(row.selected_tracks) && row.selected_tracks.length > 0) {
                 curatorSelectedTracks = row.selected_tracks;
-                if (row.cycle_year && curatorYear) curatorYear.value = row.cycle_year;
-                if (row.cycle_half && curatorHalf) curatorHalf.value = row.cycle_half;
-                if (row.target_count && curatorTargetCount) curatorTargetCount.value = row.target_count;
+                if (row.cycle_year && row.cycle_half) {
+                    setSelectedCuratorCycleParts(row.cycle_year, row.cycle_half);
+                }
+                if (row.target_count && curatorTargetCount) {
+                    curatorTargetCount.value = Math.max(5, Math.min(50, parseInt(row.target_count, 10) || 25));
+                    syncCuratorTargetStepperButtons();
+                }
                 if (row.settings && row.settings.excludePast !== undefined && curatorExcludePast) {
                     curatorExcludePast.checked = row.settings.excludePast;
                 }
@@ -10098,7 +10282,7 @@ async function loadFromCloudDatabase() {
                 const savedName = row.settings?.playlist_name || row.playlist_name || row.name || '';
                 if (savedName) {
                     if (curatorPlaylistName) curatorPlaylistName.value = savedName;
-                    localStorage.setItem('curator_playlist_name', savedName);
+                    writeStoredCuratorPlaylistName(savedName, row.cycle_year, row.cycle_half);
                 }
 
                 curatorCurrentCycleInfo.year = row.cycle_year || '';
@@ -10269,7 +10453,7 @@ async function buildFullPortableBackupPayload() {
         total_live_listens: listens.length,
         listens,
         curator: {
-            playlist_name: localStorage.getItem('curator_playlist_name') || '',
+            playlist_name: (curatorPlaylistName?.value || readStoredCuratorPlaylistName(curatorCurrentCycleInfo?.year, curatorCurrentCycleInfo?.half)).trim(),
             cycle_year: curatorCurrentCycleInfo?.year || '',
             cycle_half: curatorCurrentCycleInfo?.half || '',
             selected_tracks: curatorSelectedTracks || []
@@ -11245,8 +11429,9 @@ async function pullProfileFromCloud() {
         writeLocalCuratorDrafts(mergedDrafts);
 
         if (!curatorDraftDirty && window._curatorInitialized) {
-            const curY = curatorCurrentCycleInfo.year || curatorYear?.value || '';
-            const curH = curatorCurrentCycleInfo.half || curatorHalf?.value || '';
+            const sel = getSelectedCuratorCycleParts();
+            const curY = curatorCurrentCycleInfo.year || sel.year || '';
+            const curH = curatorCurrentCycleInfo.half || sel.half || '';
             const curKey = curY && curH ? `${curY}-${curH}` : '';
             if (curKey && remoteDrafts[curKey]) {
                 const hadDraft = applySavedDraftForCycle(curY, curH);
