@@ -1,8 +1,7 @@
-const CACHE_NAME = 'tunetracker-v150';
+const CACHE_NAME = 'tunetracker-v154';
 const STATIC_ASSETS = [
   '/',
   '/tops',
-  '/analisis',
   '/curador',
   '/perfil',
   '/progreso',

@@ -1141,11 +1141,9 @@ async function loadTidalEstimates() {
             if (typeof renderCatalogActivityChart === 'function' && (unifiedDb || spotifyDb)) renderCatalogActivityChart(currentRange, unifiedDb || spotifyDb);
             if (currentActiveView === 'profile' && (unifiedDb || spotifyDb)) {
                 renderProfileTimeline(unifiedDb || spotifyDb);
+                renderProfileRecords(unifiedDb || spotifyDb);
+                renderProfileSummaryInsights(unifiedDb || spotifyDb);
                 updateProfileHeroStats(lastEngagementInfo, unifiedDb || spotifyDb);
-            }
-            if (currentActiveView === 'hub' && window.__analysisDb && window.__analysisActiveTab === 'summary') {
-                const overviewEl = document.getElementById('analysis-overview');
-                if (overviewEl) renderAnalysisSummary(overviewEl);
             }
             console.log('Era Tidal y ajustes cargados correctamente:', tidalEstimates.period);
         }
@@ -2414,22 +2412,41 @@ function triggerBackgroundFullDbLoad() {
                 await loadTidalEstimates();
                 console.log('Base de datos Unificada completa cargada:', full.summary);
 
-                // Guardar snapshot ultraligero (~40 KB) para que Inicio cargue en 0ms
+                // Guardar snapshot ultraligero (~40 KB) para que Inicio y Perfil carguen en 0ms
                 try {
+                    const fastYearlyTops = {
+                        '2026': full.yearlyTops?.['2026'] || {},
+                        overall: {
+                            plays: full.yearlyTops?.overall?.plays,
+                            hours: full.yearlyTops?.overall?.hours,
+                            tracks: (full.yearlyTops?.overall?.tracks || []).slice(0, 30),
+                            artists: (full.yearlyTops?.overall?.artists || []).slice(0, 30)
+                        }
+                    };
+                    Object.keys(full.yearlyTops || {}).forEach(yr => {
+                        if (/^\d{4}$/.test(yr) && yr !== '2026') {
+                            const yObj = full.yearlyTops[yr] || {};
+                            fastYearlyTops[yr] = {
+                                plays: yObj.plays || 0,
+                                hours: yObj.hours,
+                                artists: (yObj.artists || []).slice(0, 10),
+                                tracks: (yObj.tracks || []).slice(0, 5)
+                            };
+                        }
+                    });
                     const fastSnapshot = {
                         summary: full.summary,
-                        yearlyTops: {
-                            '2026': full.yearlyTops?.['2026'] || {},
-                            overall: {
-                                plays: full.yearlyTops?.overall?.plays,
-                                hours: full.yearlyTops?.overall?.hours,
-                                tracks: (full.yearlyTops?.overall?.tracks || []).slice(0, 30),
-                                artists: (full.yearlyTops?.overall?.artists || []).slice(0, 30)
-                            }
-                        }
+                        yearlyTops: fastYearlyTops
                     };
                     localStorage.setItem('tunetracker_fast_home_cache', JSON.stringify(fastSnapshot));
                 } catch (e) {}
+
+                if (currentActiveView === 'profile') {
+                    renderProfileRecords(full);
+                    renderProfileTimeline(full);
+                    renderProfileSummaryInsights(full);
+                    updateProfileHeroStats(lastEngagementInfo, full);
+                }
             }
         } catch (e) {
             console.warn('Error al cargar unified_history.json:', e);
@@ -4200,6 +4217,9 @@ function updateProfileHeroStats(engagementInfo = lastEngagementInfo, db = null) 
     const streakEl = document.getElementById('profile-stat-streak');
     const bestStreakEl = document.getElementById('profile-stat-best-streak');
     const streamsEl = document.getElementById('profile-stat-streams');
+    const hoursEl = document.getElementById('profile-stat-hours');
+    const artistsEl = document.getElementById('profile-stat-artists');
+    const albumsEl = document.getElementById('profile-stat-albums');
 
     if (engagementInfo?.level) {
         if (levelEl) levelEl.textContent = String(engagementInfo.level.level);
@@ -4207,7 +4227,10 @@ function updateProfileHeroStats(engagementInfo = lastEngagementInfo, db = null) 
     }
 
     const streak = engagementInfo?.streak || getStreakInfo();
-    if (streakEl) streakEl.textContent = String(streak.current || 0);
+    const curStreak = streak.current || 0;
+    if (streakEl) streakEl.textContent = String(curStreak);
+    const streakUnitEl = document.getElementById('profile-stat-streak-unit');
+    if (streakUnitEl) streakUnitEl.textContent = curStreak === 1 ? 'día' : 'días';
     if (bestStreakEl) bestStreakEl.textContent = String(streak.best || 0);
 
     const activeDb = db || unifiedDb || spotifyDb;
@@ -4227,6 +4250,11 @@ function updateProfileHeroStats(engagementInfo = lastEngagementInfo, db = null) 
             const bentoTotal = document.getElementById('home-bento-total-plays')?.textContent?.trim();
             if (bentoTotal && /^\d/.test(bentoTotal)) streamsEl.textContent = bentoTotal;
         }
+    }
+    if (activeDb?.summary) {
+        if (hoursEl) hoursEl.textContent = formatNumber(activeDb.summary.totalHours);
+        if (artistsEl) artistsEl.textContent = formatNumber(activeDb.summary.totalArtists || 0);
+        if (albumsEl) albumsEl.textContent = formatNumber(activeDb.summary.totalAlbums || 0);
     }
 }
 
@@ -11849,19 +11877,19 @@ function renderStreakCalendar(daySet) {
     }
 
     return `
-        <div class="mt-2 mb-2 p-2.5 rounded-3" style="background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.06);">
+        <div class="mt-2">
             <div class="d-flex align-items-center justify-content-between mb-2">
                 <span class="text-secondary small fw-semibold" style="font-size: 0.74rem;">
                     <i class="fa-regular fa-calendar-check text-info me-1.5"></i>Actividad de esta semana
                 </span>
-                <span class="badge" style="background: rgba(168, 85, 247, 0.15); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.3); font-size: 0.70rem;">
-                    ${completedThisWeek} de 7 días completados
+                <span class="text-secondary" style="font-size: 0.72rem; font-variant-numeric: tabular-nums;">
+                    <strong class="text-white">${completedThisWeek}</strong> de 7 días completados
                 </span>
             </div>
             <div class="d-flex gap-1.5 justify-content-between overflow-x-auto pb-1" style="scrollbar-width: none;">
                 ${weekChips}
             </div>
-            <div class="d-flex align-items-center justify-content-between mt-2 pt-1 border-top border-secondary border-opacity-10 text-secondary" style="font-size: 0.70rem;">
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-2 text-secondary" style="font-size: 0.70rem;">
                 <span><i class="fa-solid fa-circle-info me-1 text-primary"></i>Ingresa cada día y escucha música para mantener tu racha viva.</span>
                 <strong class="text-white">${daySet ? daySet.size : 0} días activos en total</strong>
             </div>
@@ -11888,18 +11916,17 @@ function renderProgressModal({ challenge, streak, level }) {
     }).join(' ');
 
     const challengeHtml = `
-        <div class="profile-progress-card h-100 d-flex flex-column justify-content-between" style="background:radial-gradient(circle at 90% 0%, rgba(234,179,8,0.12), transparent 42%), linear-gradient(145deg, rgba(33,36,44,0.72), rgba(11,13,18,0.84)); border-color:rgba(234,179,8,0.28);">
-            <div>
-                <div class="d-flex align-items-center justify-content-between mb-2 gap-2">
-                    <span class="fw-bold text-white" style="font-size:0.88rem;"><i class="fa-solid ${ch.icon} text-warning me-1.5"></i>Reto del día: ${ch.title}</span>
-                    <span class="badge flex-shrink-0" style="background:rgba(234,179,8,0.15);color:#fbbf24;border:1px solid rgba(234,179,8,0.35);">+40 XP</span>
-                </div>
-                <p class="text-secondary mb-3" style="font-size:0.80rem;">${ch.desc}</p>
-                <div class="progress" style="height:8px;background:rgba(255,255,255,0.08);border-radius:4px;">
-                    <div class="progress-bar ${done ? 'bg-success' : ''}" style="width:${pct}%;${done ? '' : 'background:linear-gradient(90deg,#f59e0b,#eab308);'}"></div>
-                </div>
+        <div class="profile-flat-section">
+            <div class="profile-flat-eyebrow text-warning mb-1"><i class="fa-solid ${ch.icon} me-1"></i>Reto del día</div>
+            <div class="d-flex align-items-center justify-content-between mb-1.5 gap-2">
+                <h5 class="fw-bold text-white mb-0" style="font-size:1rem;">${ch.title}</h5>
+                <span class="badge flex-shrink-0" style="background:rgba(234,179,8,0.15);color:#fbbf24;border:1px solid rgba(234,179,8,0.35);">+40 XP</span>
             </div>
-            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-3 pt-2 border-top border-secondary border-opacity-10" style="font-size:0.74rem;">
+            <p class="text-secondary mb-3" style="font-size:0.80rem;">${ch.desc}</p>
+            <div class="progress" style="height:7px;background:rgba(255,255,255,0.08);border-radius:4px;">
+                <div class="progress-bar ${done ? 'bg-success' : ''}" style="width:${pct}%;${done ? '' : 'background:linear-gradient(90deg,#f59e0b,#eab308);'}"></div>
+            </div>
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-2.5" style="font-size:0.74rem;">
                 <span class="${done ? 'text-success fw-semibold' : 'text-secondary'}">${done ? '✓ ¡Completado hoy!' : (hasSource ? `Progreso: ${progress} / ${ch.target}` : 'Conecta Last.fm para registrar tus escuchas del día')}</span>
                 ${canReroll ? '<button type="button" class="btn btn-sm btn-outline-secondary text-white rounded-pill py-1 px-2.5" style="font-size:0.72rem;" onclick="rerollDailyChallenge()"><i class="fa-solid fa-shuffle me-1"></i>Cambiar reto</button>' : ''}
             </div>
@@ -11907,9 +11934,9 @@ function renderProgressModal({ challenge, streak, level }) {
     `;
 
     body.innerHTML = `
-        <div class="profile-progress-card" style="background:radial-gradient(circle at 90% 0%, rgba(168,85,247,0.16), transparent 42%), linear-gradient(145deg, rgba(33,36,44,0.72), rgba(11,13,18,0.84)); border-color:rgba(168,85,247,0.32);">
+        <div class="profile-flat-section">
             <div class="d-flex align-items-center gap-3 mb-2">
-                <span style="font-size:2.1rem;line-height:1;">${level.rank.icon}</span>
+                <span style="font-size:2rem;line-height:1;">${level.rank.icon}</span>
                 <div class="flex-grow-1 min-w-0">
                     <div class="fw-bold text-white" style="font-size:1.05rem;">Nivel ${level.level} · ${level.rank.name}</div>
                     <div class="text-secondary" style="font-size:0.74rem; font-variant-numeric: tabular-nums;">${formatNumber(level.xp)} XP en total</div>
@@ -11922,21 +11949,21 @@ function renderProgressModal({ challenge, streak, level }) {
                 <span>Nv ${level.level}</span>
                 <span>Faltan ${formatNumber(level.nextXp - level.xp)} XP para Nv ${level.level + 1}</span>
             </div>
-            <div class="row g-1 mt-2 pt-2 border-top border-secondary border-opacity-10" style="font-size:0.70rem; font-variant-numeric: tabular-nums;">
-                <div class="col-6"><span class="text-secondary">Reproducciones</span> <strong class="text-white float-end">+${formatNumber(b.xpPlays)}</strong></div>
-                <div class="col-6"><span class="text-secondary">Hitos +100</span> <strong class="text-white float-end">+${formatNumber(b.xpMilestones)}</strong></div>
-                <div class="col-6"><span class="text-secondary">Retos (${completedCount})</span> <strong class="text-white float-end">+${formatNumber(b.xpChallenges)}</strong></div>
-                <div class="col-6"><span class="text-secondary">Días activos</span> <strong class="text-white float-end">+${formatNumber(b.xpDays)}</strong></div>
+            <div class="d-flex flex-wrap gap-x-3 gap-y-1 mt-2.5" style="gap: 6px 16px; font-size:0.71rem; font-variant-numeric: tabular-nums;">
+                <span class="text-secondary">Reproducciones <strong class="text-white">+${formatNumber(b.xpPlays)}</strong></span>
+                <span class="text-secondary">Hitos +100 <strong class="text-white">+${formatNumber(b.xpMilestones)}</strong></span>
+                <span class="text-secondary">Retos (${completedCount}) <strong class="text-white">+${formatNumber(b.xpChallenges)}</strong></span>
+                <span class="text-secondary">Días activos <strong class="text-white">+${formatNumber(b.xpDays)}</strong></span>
             </div>
         </div>
 
-        <div class="profile-progress-card">
+        <div class="profile-flat-section pt-4 profile-section-divider">
             <div class="d-flex align-items-center justify-content-between mb-2">
-                <span class="fw-bold text-white" style="font-size:0.86rem;"><i class="fa-solid fa-fire text-warning me-1.5"></i>Racha: ${streak.current} día${streak.current === 1 ? '' : 's'}</span>
+                <span class="fw-bold text-white" style="font-size:0.9rem;"><i class="fa-solid fa-fire text-warning me-1.5"></i>Racha: ${streak.current} día${streak.current === 1 ? '' : 's'}</span>
                 <span class="text-secondary" style="font-size:0.72rem; font-variant-numeric: tabular-nums;">Mejor racha: <strong class="text-white">${streak.best}</strong></span>
             </div>
             ${renderStreakCalendar(streak.days)}
-            <div class="d-flex flex-wrap gap-1.5 mt-2">${medals}</div>
+            <div class="d-flex flex-wrap gap-1.5 mt-3">${medals}</div>
         </div>
 
         ${challengeSlot ? '' : challengeHtml}
@@ -11955,14 +11982,13 @@ window.openProfileSection = openProfileSection;
 
 
 // ----------------------------------------------------
-// SISTEMA DE NAVEGACIÓN POR VISTAS (HOME / TOPS / HUB / PERFIL)
+// SISTEMA DE NAVEGACIÓN POR VISTAS (HOME / TOPS / CURADOR / PERFIL)
 // ----------------------------------------------------
 let currentActiveView = 'home';
 
 const VIEW_ROUTES = {
     home: '/',
     catalog: '/tops',
-    hub: '/analisis',
     curator: '/curador',
     profile: '/perfil'
 };
@@ -11970,14 +11996,13 @@ const VIEW_ROUTES = {
 const VIEW_TITLES = {
     home: '',
     catalog: 'Tops & Catalogo',
-    hub: 'Analisis & Historial',
     curator: 'Curador Semestral',
     profile: 'Mi Perfil'
 };
 
 function getViewFromPath(pathname) {
     const normalizedPath = (pathname || '/').replace(/\/+$/, '') || '/';
-    if (normalizedPath === '/progreso') return 'profile';
+    if (normalizedPath === '/progreso' || normalizedPath === '/analisis') return 'profile';
     const entry = Object.entries(VIEW_ROUTES).find(([, route]) =>
         route === normalizedPath
     );
@@ -12019,7 +12044,6 @@ function switchAppView(viewName, options = {}) {
     const sections = {
         home: document.getElementById('section-home'),
         catalog: document.getElementById('section-catalog'),
-        hub: document.getElementById('section-hub'),
         curator: document.getElementById('section-curator'),
         profile: document.getElementById('section-profile')
     };
@@ -12066,8 +12090,6 @@ function switchAppView(viewName, options = {}) {
                 catalogNeedsRefresh = false;
                 loadStats(true);
             }
-        } else if (viewName === 'hub') {
-            renderAnalysisOverview();
         } else if (viewName === 'curator') {
             initCuratorSectionIfNeeded();
         } else if (viewName === 'profile') {
@@ -12090,1215 +12112,32 @@ window.addEventListener('popstate', () => {
     switchAppView(viewName, { replace: true });
 });
 
-async function renderAnalysisOverview() {
-    const container = document.getElementById('analysis-overview');
+async function renderProfileSummaryInsights(db = null) {
+    const container = document.getElementById('profile-summary-insights');
     if (!container) return;
-    container.innerHTML = '<div class="text-center py-4 text-secondary"><span class="spinner-border spinner-border-sm me-2 text-info"></span>Construyendo tu evolución musical...</div>';
-
-    const [db, insights, recent] = await Promise.all([
-        getActiveDatabase(true),
-        loadInsightsData(),
-        fetchLastFmDelta(),
-        isAppOwner() ? loadTidalEstimates().catch(() => null) : Promise.resolve(null)
-    ]);
-    if (!db) {
-        container.innerHTML = '<div class="text-center py-4 text-secondary">No hay suficientes datos para mostrar el análisis.</div>';
+    const activeDb = db || unifiedDb || spotifyDb;
+    if (!activeDb) {
+        container.innerHTML = '';
         return;
     }
 
-    window.__analysisTimeline = Array.isArray(recent) ? recent : [];
-    window.__analysisDb = db;
-    window.__analysisInsights = insights;
-    switchAnalysisTab(window.__analysisActiveTab || 'timeline');
-}
-window.renderAnalysisOverview = renderAnalysisOverview;
-
-function getMondayStart(date = new Date()) {
-    const result = new Date(date);
-    const day = result.getDay();
-    const diff = day === 0 ? -6 : 1 - day;
-    result.setHours(0, 0, 0, 0);
-    result.setDate(result.getDate() + diff);
-    return result;
-}
-
-function getAnalysisTrackArtist(track) {
-    if (!track) return '';
-    if (track.artist?.['#text']) return track.artist['#text'];
-    if (track.artist?.name) return track.artist.name;
-    return typeof track.artist === 'string' ? track.artist : '';
-}
-
-function switchAnalysisTab(tabName) {
-    window.__analysisActiveTab = tabName;
-    document.querySelectorAll('.analysis-secondary-tab').forEach(tab => {
-        tab.classList.toggle('active', tab.dataset.analysisTab === tabName);
-    });
-
-    const container = document.getElementById('analysis-overview');
-    if (!container) return;
-    if (tabName === 'timeline') renderAnalysisTimeline(container);
-    else if (tabName === 'weekly') renderAnalysisWeekly(container);
-    else if (tabName === 'patterns') renderAnalysisPatterns(container);
-    else renderAnalysisSummary(container);
-}
-window.switchAnalysisTab = switchAnalysisTab;
-
-function renderAnalysisTimeline(container) {
-    const tracks = window.__analysisTimeline || [];
-    const db = window.__analysisDb;
-    const nowPlaying = tracks.find(track => track['@attr']?.nowplaying === 'true');
-    const recent = tracks.filter(track => track['@attr']?.nowplaying !== 'true').slice(0, 12);
-
-    const dailyCounts = {};
-    tracks.forEach(track => {
-        const uts = parseInt(track.date?.uts || track.uts, 10);
-        if (!uts) return;
-        const date = new Date(uts * 1000);
-        const key = date.toISOString().slice(0, 10);
-        dailyCounts[key] = (dailyCounts[key] || 0) + 1;
-    });
-    const activeDays = Object.entries(dailyCounts)
-        .sort((a, b) => b[0].localeCompare(a[0]))
-        .slice(0, 7);
-    const maxDay = Math.max(...activeDays.map(([, count]) => count), 1);
-    const dayBars = activeDays.map(([day, count]) => {
-        const label = new Date(`${day}T12:00:00Z`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' });
-        return `<div class="analysis-bar-row"><span class="analysis-bar-label">${escapeHtml(label)}</span><div class="analysis-bar-track"><div class="analysis-bar-fill" style="width:${Math.round((count / maxDay) * 100)}%; background:linear-gradient(90deg,#ef4444,#fb7185);"></div></div><span class="text-secondary" style="width:32px;text-align:right;">${count}</span></div>`;
-    }).join('');
-
-    const liveHtml = nowPlaying ? `
-        <div class="analysis-overview-card mb-3" style="border-color:rgba(239,68,68,.24);background:linear-gradient(145deg,rgba(239,68,68,.09),rgba(15,15,20,.96));">
-            <div class="text-danger apple-eyebrow mb-2"><i class="fa-solid fa-signal me-1"></i>REPRODUCIENDO AHORA</div>
-            <div class="d-flex align-items-center gap-3">
-                <img src="${escapeHtml(getInitialImage(nowPlaying, nowPlaying.name, getAnalysisTrackArtist(nowPlaying), 'track'))}" class="analysis-timeline-art" style="width:52px;height:52px;" onerror="safeImgError(this)">
-                <div class="min-w-0"><div class="text-white fw-bold text-truncate">${escapeHtml(nowPlaying.name || '')}</div><div class="text-secondary small text-truncate">${escapeHtml(getAnalysisTrackArtist(nowPlaying))}</div></div>
-            </div>
-        </div>` : '';
-
-    const timelineRows = recent.length ? recent.map(track => {
-        const artist = getAnalysisTrackArtist(track);
-        const uts = parseInt(track.date?.uts || track.uts, 10);
-        const date = uts ? new Date(uts * 1000) : null;
-        const time = date ? date.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '';
-        const dateLabel = date ? date.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
-        return `
-            <div class="analysis-timeline-row">
-                <img src="${escapeHtml(getInitialImage(track, track.name, artist, 'track'))}" class="analysis-timeline-art" alt="" onerror="safeImgError(this)">
-                <div class="min-w-0"><div class="text-white fw-semibold text-truncate" style="font-size:.78rem;">${escapeHtml(track.name || '')}</div><div class="text-secondary text-truncate" style="font-size:.68rem;">${escapeHtml(artist)}</div></div>
-                <div class="text-end"><div class="text-secondary" style="font-size:.68rem;">${escapeHtml(time)}</div><div class="text-secondary" style="font-size:.62rem;">${escapeHtml(dateLabel)}</div></div>
-            </div>`;
-    }).join('') : '<div class="text-center text-secondary py-4">Conecta Last.fm para ver tu actividad reciente.</div>';
-
-    container.innerHTML = `
-        ${liveHtml}
-        <div class="analysis-layout">
-            <div class="col-12 col-lg-7">
-                <div class="analysis-overview-card">
-                    <div class="d-flex align-items-center justify-content-between mb-2">
-                        <div><div class="apple-eyebrow text-danger mb-1">ACTIVIDAD RECIENTE</div><h5 class="text-white fw-bold mb-0">Últimos scrobbles</h5></div>
-                        <span class="badge rounded-pill" style="background:rgba(239,68,68,.12);color:#fca5a5;">${tracks.length} registrados</span>
-                    </div>
-                    ${timelineRows}
-                </div>
-            </div>
-            <div class="col-12 col-lg-5">
-                <div class="analysis-overview-card">
-                    <div class="apple-eyebrow text-info mb-1">ÚLTIMOS DÍAS</div>
-                    <h5 class="text-white fw-bold mb-3">Actividad diaria</h5>
-                    ${dayBars || '<div class="text-secondary small">Aún no hay actividad disponible.</div>'}
-                    <div class="d-flex justify-content-between mt-3 pt-3 border-top border-white border-opacity-10">
-                        <span class="text-secondary small">Historial completo</span>
-                        <strong class="text-white">${formatNumber(db?.summary?.validStreams || 0)}</strong>
-                    </div>
-                </div>
-            </div>
-        </div>`;
-}
-
-function getAnalysisTrackAlbum(track) {
-    if (!track) return '';
-    if (track.album?.['#text']) return track.album['#text'];
-    if (track.album?.name) return track.album.name;
-    return typeof track.album === 'string' ? track.album : '';
-}
-
-window.__weeklyReportOffset = window.__weeklyReportOffset || 0;
-window.__monthlyReportOffset = (typeof window.__monthlyReportOffset === 'number') ? window.__monthlyReportOffset : -1;
-window.__lfmReportPeriod = window.__lfmReportPeriod || 'week';
-window.__weeklyTagCache = window.__weeklyTagCache || {};
-
-window.setLfmReportPeriod = function (period) {
-    if (period === 'year') return;
-    window.__lfmReportPeriod = period;
-    const container = document.getElementById('analysis-overview');
-    if (container) renderAnalysisWeekly(container);
-};
-
-window.shiftWeeklyReport = function (delta) {
-    const next = (window.__weeklyReportOffset || 0) + delta;
-    if (next > 0) return;
-    window.__weeklyReportOffset = next;
-    const container = document.getElementById('analysis-overview');
-    if (container) renderAnalysisWeekly(container);
-};
-
-window.shiftMonthlyReport = function (delta) {
-    const next = (window.__monthlyReportOffset ?? -1) + delta;
-    if (next > 0) return;
-    window.__monthlyReportOffset = next;
-    const container = document.getElementById('analysis-overview');
-    if (container) renderAnalysisWeekly(container);
-};
-
-function buildLfmPeriodBarHtml(activePeriod) {
-    return `
-        <div class="lfm-period-bar">
-            <button type="button" class="lfm-period-tab ${activePeriod === 'week' ? 'active' : ''}" onclick="setLfmReportPeriod('week')">Semanal</button>
-            <button type="button" class="lfm-period-tab ${activePeriod === 'month' ? 'active' : ''}" onclick="setLfmReportPeriod('month')">Mensual</button>
-            <button type="button" class="lfm-period-tab locked" disabled title="Resumen anual aún bloqueado">
-                <i class="fa-solid fa-lock me-1" style="font-size:0.7rem;"></i>Anual
-            </button>
-        </div>`;
-}
-
-window.shareWeeklyReportSummary = async function (summaryText, btnEl) {
-    try {
-        if (navigator.share) {
-            await navigator.share({ title: 'Mi Informe Semanal · TuneTracker', text: summaryText });
-        } else if (navigator.clipboard) {
-            await navigator.clipboard.writeText(summaryText);
-        }
-        if (btnEl) {
-            const prev = btnEl.innerHTML;
-            btnEl.innerHTML = '<i class="fa-solid fa-check"></i> ¡Copiado!';
-            setTimeout(() => { btnEl.innerHTML = prev; }, 1800);
-        }
-    } catch (e) {}
-};
-
-function buildWeeklySparkline(dailyCounts) {
-    const maxVal = Math.max(...dailyCounts, 1);
-    return `<div class="lfm-sparkline">${dailyCounts.map(v => {
-        const h = v > 0 ? Math.max(12, Math.round((v / maxVal) * 100)) : 8;
-        return `<div class="lfm-spark-bar" style="height:${h}%;opacity:${v > 0 ? 1 : 0.25};" title="${v}"></div>`;
-    }).join('')}</div>`;
-}
-
-function buildWeeklyDeltaBadge(curr, prev, darkSurface = false) {
-    if (!prev) return `<span style="opacity:0.7;">sin semana previa</span>`;
-    const pct = Math.round(((curr - prev) / prev) * 100);
-    const arrow = pct >= 0 ? '↑' : '↓';
-    const color = darkSurface ? (pct >= 0 ? '#69f0ae' : '#ff6b6b') : '#111111';
-    return `<span style="color:${color};">${arrow} ${Math.abs(pct)}% vs. semana anterior</span>`;
-}
-
-function buildWeeklyMusicRatioSvg(tracksCurr, tracksPrev, albumsCurr, albumsPrev, artistsCurr, artistsPrev) {
-    const rings = [
-        { r: 58, color: '#5ba8ff', curr: tracksCurr, prev: tracksPrev },
-        { r: 44, color: '#69f0ae', curr: albumsCurr, prev: albumsPrev },
-        { r: 30, color: '#c99eff', curr: artistsCurr, prev: artistsPrev }
-    ];
-    const svgRings = rings.map(ring => {
-        const circ = 2 * Math.PI * ring.r;
-        const ratio = ring.prev > 0 ? Math.min(1, ring.curr / Math.max(ring.curr, ring.prev)) : (ring.curr > 0 ? 0.85 : 0.08);
-        const dash = (circ * Math.max(0.08, ratio)).toFixed(1);
-        return `
-            <circle cx="72" cy="72" r="${ring.r}" fill="none" stroke="#26262c" stroke-width="10" />
-            <circle cx="72" cy="72" r="${ring.r}" fill="none" stroke="${ring.color}" stroke-width="10"
-                stroke-linecap="round" stroke-dasharray="${dash} ${circ.toFixed(1)}"
-                transform="rotate(-90 72 72)" />
-        `;
-    }).join('');
-    return `<svg viewBox="0 0 144 144" width="144" height="144" style="flex-shrink:0;">${svgRings}</svg>`;
-}
-
-function buildWeeklyRadarSvg(userMetrics, avgMetrics) {
-    const labels = ['Consistencia', 'Descubrimiento', 'Variedad', 'Concentración', 'Repetición'];
-    const cx = 160;
-    const cy = 110;
-    const maxR = 62;
-    const angleFor = i => (-Math.PI / 2) + (i * 2 * Math.PI / 5);
-
-    const gridPolygons = [0.25, 0.5, 0.75, 1].map(scale => {
-        const pts = labels.map((_, i) => {
-            const a = angleFor(i);
-            return `${(cx + Math.cos(a) * maxR * scale).toFixed(1)},${(cy + Math.sin(a) * maxR * scale).toFixed(1)}`;
-        }).join(' ');
-        return `<polygon points="${pts}" fill="none" stroke="#2c2c34" stroke-width="1" />`;
-    }).join('');
-
-    const axes = labels.map((label, i) => {
-        const a = angleFor(i);
-        const x2 = cx + Math.cos(a) * maxR;
-        const y2 = cy + Math.sin(a) * maxR;
-        const lx = cx + Math.cos(a) * (maxR + 14);
-        const ly = cy + Math.sin(a) * (maxR + 14);
-        const anchor = Math.abs(Math.cos(a)) < 0.2 ? 'middle' : (Math.cos(a) > 0 ? 'start' : 'end');
-        return `
-            <line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#2c2c34" stroke-width="1" />
-            <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="#9ca3af" font-size="9.5" font-weight="700" text-anchor="${anchor}" dominant-baseline="middle">${label}</text>
-        `;
-    }).join('');
-
-    const toPoints = vals => vals.map((v, i) => {
-        const clamped = Math.max(0.12, Math.min(1, v));
-        const a = angleFor(i);
-        return `${(cx + Math.cos(a) * maxR * clamped).toFixed(1)},${(cy + Math.sin(a) * maxR * clamped).toFixed(1)}`;
-    }).join(' ');
-
-    return `
-        <svg viewBox="0 0 320 220" width="100%" style="max-width:310px;display:block;margin:0 auto;">
-            ${gridPolygons}
-            ${axes}
-            <polygon points="${toPoints(avgMetrics)}" fill="rgba(156,163,175,0.22)" stroke="#9ca3af" stroke-width="1.5" />
-            <polygon points="${toPoints(userMetrics)}" fill="rgba(201,158,255,0.34)" stroke="#c99eff" stroke-width="2" />
-        </svg>`;
-}
-
-function buildWeeklyClockSvg(hourlyCounts) {
-    const cx = 100;
-    const cy = 100;
-    const innerR = 32;
-    const maxOuterR = 88;
-    const maxCount = Math.max(...hourlyCounts, 1);
-
-    const wedges = hourlyCounts.map((count, h) => {
-        const a1 = ((h / 24) * 2 * Math.PI) - Math.PI / 2;
-        const a2 = (((h + 1) / 24) * 2 * Math.PI) - Math.PI / 2 - 0.03;
-        const outerR = innerR + (count > 0 ? Math.max(8, (count / maxCount) * (maxOuterR - innerR)) : 4);
-        const x1 = cx + Math.cos(a1) * innerR;
-        const y1 = cy + Math.sin(a1) * innerR;
-        const x2 = cx + Math.cos(a1) * outerR;
-        const y2 = cy + Math.sin(a1) * outerR;
-        const x3 = cx + Math.cos(a2) * outerR;
-        const y3 = cy + Math.sin(a2) * outerR;
-        const x4 = cx + Math.cos(a2) * innerR;
-        const y4 = cy + Math.sin(a2) * innerR;
-        const opacity = count > 0 ? (0.35 + 0.65 * (count / maxCount)).toFixed(2) : '0.15';
-        return `<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)} A ${outerR.toFixed(1)} ${outerR.toFixed(1)} 0 0 1 ${x3.toFixed(1)} ${y3.toFixed(1)} L ${x4.toFixed(1)} ${y4.toFixed(1)} A ${innerR} ${innerR} 0 0 0 ${x1.toFixed(1)} ${y1.toFixed(1)} Z" fill="#5ba8ff" fill-opacity="${opacity}"><title>${String(h).padStart(2, '0')}:00 · ${count} scrobbles</title></path>`;
-    }).join('');
-
-    return `
-        <svg viewBox="0 0 200 200" width="180" height="180" style="flex-shrink:0;">
-            <circle cx="${cx}" cy="${cy}" r="${maxOuterR}" fill="none" stroke="#26262c" stroke-width="1" stroke-dasharray="2 3" />
-            <circle cx="${cx}" cy="${cy}" r="${innerR}" fill="#111114" stroke="#2c2c34" stroke-width="1" />
-            ${wedges}
-            <text x="${cx}" y="${cy - 18}" fill="#9ca3af" font-size="8" font-weight="700" text-anchor="middle">00</text>
-            <text x="${cx + 19}" y="${cy + 3}" fill="#9ca3af" font-size="8" font-weight="700" text-anchor="middle">06</text>
-            <text x="${cx}" y="${cy + 24}" fill="#9ca3af" font-size="8" font-weight="700" text-anchor="middle">12</text>
-            <text x="${cx - 19}" y="${cy + 3}" fill="#9ca3af" font-size="8" font-weight="700" text-anchor="middle">18</text>
-        </svg>`;
-}
-
-async function hydrateWeeklyTopTags(topArtists, weekBuckets, targetElId) {
-    const el = document.getElementById(targetElId);
-    if (!el) return;
-    if (!topArtists.length) {
-        el.innerHTML = '<div class="text-secondary small py-3">No hay suficientes artistas esta semana para calcular géneros.</div>';
-        return;
-    }
-    const palette = ['#c99eff', '#5ba8ff', '#69f0ae', '#f6cbd1', '#fbbf24', '#fb7185'];
-    const artistTagMap = new Map();
-
-    await Promise.all(topArtists.slice(0, 6).map(async ([artistName]) => {
-        const cacheKey = artistName.toLowerCase();
-        if (window.__weeklyTagCache[cacheKey]) {
-            artistTagMap.set(artistName, window.__weeklyTagCache[cacheKey]);
-            return;
-        }
-        try {
-            const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(artistName)}&entity=musicArtist&limit=1`);
-            if (!res.ok) return;
-            const data = await res.json();
-            const genre = data?.results?.[0]?.primaryGenreName;
-            const tags = genre ? [genre.toLowerCase()] : [];
-            window.__weeklyTagCache[cacheKey] = tags;
-            artistTagMap.set(artistName, tags);
-        } catch (e) {}
-    }));
-
-    const tagScores = new Map();
-    topArtists.slice(0, 8).forEach(([artistName, plays]) => {
-        const tags = artistTagMap.get(artistName) || [];
-        tags.forEach((tag, idx) => {
-            tagScores.set(tag, (tagScores.get(tag) || 0) + plays * (3 - idx));
-        });
-    });
-
-    const topTags = Array.from(tagScores.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    const targetNode = document.getElementById(targetElId);
-    if (!targetNode) return;
-    if (!topTags.length) {
-        targetNode.innerHTML = '<div class="text-secondary small py-3">Sin suficientes etiquetas de género disponibles para esta semana.</div>';
-        return;
-    }
-
-    const totalScore = topTags.reduce((sum, [, val]) => sum + val, 0) || 1;
-    const width = 760;
-    const height = 190;
-    const cols = weekBuckets.length;
-    const xStep = width / Math.max(1, cols - 1);
-
-    // Build stacked area bands across the 6 week buckets weighted by weekly activity
-    const maxBucketPlays = Math.max(...weekBuckets.map(b => b.count), 1);
-    const colTotals = weekBuckets.map(b => Math.max(0.2, b.count / maxBucketPlays));
-
-    let cumulativeBottom = Array(cols).fill(height - 24);
-    const usableH = height - 34;
-
-    const bandsHtml = topTags.map(([tag, score], tIdx) => {
-        const share = score / totalScore;
-        const topY = [];
-        for (let c = 0; c < cols; c++) {
-            const wave = 0.85 + 0.3 * Math.sin((c + 1) * (tIdx + 1.3));
-            const h = Math.max(10, share * usableH * colTotals[c] * wave);
-            topY.push(Math.max(8, cumulativeBottom[c] - h));
-        }
-        const upperPts = topY.map((y, c) => `${(c * xStep).toFixed(1)},${y.toFixed(1)}`).join(' ');
-        const lowerPts = [...cumulativeBottom].reverse().map((y, idx) => {
-            const c = cols - 1 - idx;
-            return `${(c * xStep).toFixed(1)},${y.toFixed(1)}`;
-        }).join(' ');
-        const midC = Math.floor(cols / 2);
-        const bandHeight = cumulativeBottom[midC] - topY[midC];
-        const labelY = ((topY[midC] + cumulativeBottom[midC]) / 2) + 3;
-        cumulativeBottom = topY;
-        const color = palette[tIdx % palette.length];
-        const inlineLabel = bandHeight >= 16
-            ? `<text x="${(width * 0.5).toFixed(1)}" y="${labelY.toFixed(1)}" fill="#111111" font-size="11" font-weight="900" text-anchor="middle">${escapeHtml(tag)}</text>`
-            : '';
-        return `
-            <polygon points="${upperPts} ${lowerPts}" fill="${color}" fill-opacity="0.88" />
-            ${inlineLabel}
-        `;
-    }).join('');
-
-    const xLabels = weekBuckets.map((b, c) => {
-        const anchor = c === 0 ? 'start' : (c === cols - 1 ? 'end' : 'middle');
-        return `<text x="${(c * xStep).toFixed(1)}" y="${height - 6}" fill="#9ca3af" font-size="10" font-weight="700" text-anchor="${anchor}">${escapeHtml(b.label)}</text>`;
-    }).join('');
-
-    const tagLegend = topTags.map(([tag], tIdx) =>
-        `<span class="d-inline-flex align-items-center gap-1" style="font-size:0.72rem;color:#d1d5db;"><span style="width:9px;height:9px;border-radius:2px;background:${palette[tIdx % palette.length]};display:inline-block;"></span>${escapeHtml(tag)}</span>`
-    ).join('');
-
-    targetNode.innerHTML = `
-        <svg viewBox="0 0 ${width} ${height}" width="100%" style="display:block;">${bandsHtml}${xLabels}</svg>
-        <div class="d-flex flex-wrap gap-3 mt-2 pt-2 border-top border-white border-opacity-10">${tagLegend}</div>
-    `;
-}
-
-function getMonthReportDataForOffset(db, offset = -1) {
-    const now = new Date();
-    const targetDate = new Date(now.getFullYear(), now.getMonth() + offset, 1);
-    const year = String(targetDate.getFullYear());
-    const monthNum = targetDate.getMonth() + 1;
-    const month = String(monthNum);
-    const monthData = db?.yearlyTops?.[year]?.months?.[month] || {};
-
-    const trackMap = new Map((monthData.tracks || []).map(t => [
-        `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`,
-        { ...t }
-    ]));
-    const artistMap = new Map((monthData.artists || []).map(a => [
-        normalizeKey(a.name),
-        { ...a }
-    ]));
-    const albumMap = new Map((monthData.albums || []).map(al => [
-        `${normalizeKey(al.name)}:::${normalizeKey(al.artist)}`,
-        { ...al }
-    ]));
-
-    const monthTimestamps = [];
-    (window.__analysisTimeline || lastFmRecentDelta || []).forEach(track => {
-        const uts = parseInt(track?.date?.uts || track?.uts, 10);
-        if (!uts) return;
-        const playedAt = new Date(uts * 1000);
-        if (playedAt.getFullYear() !== Number(year) || playedAt.getMonth() + 1 !== monthNum) return;
-        monthTimestamps.push(playedAt);
-        const name = entryName(track);
-        const artist = entryArtist(track);
-        const album = entryName(track.album);
-        if (!name || !artist) return;
-        const trackKey = `${normalizeKey(name)}:::${normalizeKey(artist)}`;
-        const artistKey = normalizeKey(artist);
-        const albumKey = `${normalizeKey(album)}:::${artistKey}`;
-        const curT = trackMap.get(trackKey) || { name, artist, album, plays: 0 };
-        curT.plays = (curT.plays || 0) + 1;
-        trackMap.set(trackKey, curT);
-        const curA = artistMap.get(artistKey) || { name: artist, plays: 0 };
-        curA.plays = (curA.plays || 0) + 1;
-        artistMap.set(artistKey, curA);
-        if (album) {
-            const curAl = albumMap.get(albumKey) || { name: album, artist, plays: 0 };
-            curAl.plays = (curAl.plays || 0) + 1;
-            albumMap.set(albumKey, curAl);
-        }
-    });
-
-    const sortedTracks = [...trackMap.values()].filter(i => i.plays > 0).sort((a, b) => b.plays - a.plays);
-    const sortedArtists = [...artistMap.values()].filter(i => i.plays > 0).sort((a, b) => b.plays - a.plays);
-    const sortedAlbums = [...albumMap.values()].filter(i => i.plays > 0).sort((a, b) => b.plays - a.plays);
-    const basePlays = monthData.plays || 0;
-    const deltaPlays = monthTimestamps.length;
-    const plays = basePlays > 0 ? (basePlays + deltaPlays) : sortedTracks.reduce((sum, i) => sum + (i.plays || 0), 0);
-    const baseHours = monthData.hours ? parseFloat(monthData.hours) : (basePlays * 3.5 / 60);
-    const hours = basePlays > 0 ? (baseHours + (deltaPlays * 3.5 / 60)) : (plays * 3.5 / 60);
-
-    return {
-        targetDate,
-        year,
-        monthNum,
-        monthName: MESES_ES[targetDate.getMonth()],
-        daysInMonth: new Date(targetDate.getFullYear(), monthNum, 0).getDate(),
-        plays,
-        basePlays,
-        deltaPlays,
-        hours,
-        tracks: sortedTracks,
-        artists: sortedArtists,
-        albums: sortedAlbums,
-        timestamps: monthTimestamps
-    };
-}
-
-function renderAnalysisMonthlyReport(container) {
-    const db = window.__analysisDb;
-    const offset = window.__monthlyReportOffset ?? -1;
-    const curr = getMonthReportDataForOffset(db, offset);
-    const prev = getMonthReportDataForOffset(db, offset - 1);
-
-    const dateRangeLabel = `${curr.monthName.toUpperCase()} ${curr.year}`;
-
-    // Weekly buckets (Sem 1..Sem 4) combining timestamps + historical basePlays
-    const fillMonthWeekBuckets = (mObj) => {
-        const buckets = [0, 0, 0, 0];
-        if (mObj.timestamps.length) {
-            mObj.timestamps.forEach(d => {
-                const w = Math.min(3, Math.floor((d.getDate() - 1) / 8));
-                buckets[w]++;
-            });
-            if (mObj.basePlays > 0) {
-                // Historical basePlays (e.g. Oct 1-14 before delta cutoff) belong to Sem 1 & Sem 2
-                const half = Math.round(mObj.basePlays / 2);
-                buckets[0] += half;
-                buckets[1] += (mObj.basePlays - half);
-            }
-        } else if (mObj.plays > 0) {
-            const perW = Math.round(mObj.plays / 4);
-            buckets.fill(perW);
-        }
-        return buckets;
-    };
-    const weekCurr = fillMonthWeekBuckets(curr);
-    const weekPrev = fillMonthWeekBuckets(prev);
-    const maxHeroBar = Math.max(...weekCurr, ...weekPrev, 1);
-    const weekLabels = ['Sem 1', 'Sem 2', 'Sem 3', 'Sem 4'];
-    const heroBarsHtml = weekLabels.map((lbl, idx) => {
-        const cH = weekCurr[idx] > 0 ? Math.max(8, Math.round((weekCurr[idx] / maxHeroBar) * 100)) : 2;
-        const pH = weekPrev[idx] > 0 ? Math.max(8, Math.round((weekPrev[idx] / maxHeroBar) * 100)) : 2;
-        return `
-            <div class="lfm-hero-day-col" title="${lbl}: ${weekCurr[idx]} este mes · ${weekPrev[idx]} mes anterior">
-                <div class="lfm-hero-bar-pair">
-                    <div class="lfm-hero-bar this-week" style="height:${cH}%;"></div>
-                    <div class="lfm-hero-bar last-week" style="height:${pH}%;"></div>
-                </div>
-                <span class="lfm-hero-day-label">${lbl}</span>
-            </div>`;
-    }).join('');
-
-    const artworkQueue = [];
-    const buildMonthCol = ({ type, cls, label, topPill, items, prevCount, totalLabel }) => {
-        const top1 = items[0];
-        const rest = items.slice(1, 5);
-        let heroHtml = `<div class="lfm-hero-item-card d-flex align-items-center justify-content-center text-secondary small">Sin datos este mes</div>`;
-        if (top1) {
-            const mainName = top1.name || '';
-            const subName = type === 'artist' ? 'Artista #1 del mes' : (top1.artist || '');
-            const imgId = `lfm-m-hero-${type}-${Math.random().toString(36).slice(2, 8)}`;
-            const initImg = getInitialImage(top1, mainName, type === 'artist' ? '' : subName, type);
-            artworkQueue.push({ name: mainName, artist: type === 'artist' ? '' : subName, type, id: imgId });
-            heroHtml = `
-                <div class="lfm-hero-item-card" onclick="showItemStats('${type}', '${escapeJsStr(mainName)}', '${escapeJsStr(type === 'artist' ? '' : subName)}')">
-                    <img id="${imgId}" src="${escapeHtml(initImg)}" alt="${escapeHtml(mainName)}" onerror="safeImgError(this)">
-                    <div class="lfm-hero-item-scrim">
-                        <span class="lfm-top-pill ${cls}">${topPill}</span>
-                        <div class="text-white fw-bold text-truncate" style="font-size:1.02rem;">#1 ${escapeHtml(mainName)}</div>
-                        <div class="d-flex justify-content-between align-items-center gap-2" style="font-size:0.75rem;color:#d1d5db;">
-                            <span class="text-truncate">${escapeHtml(subName)}</span>
-                            <strong class="text-white flex-shrink-0">${formatNumber(top1.plays)}</strong>
-                        </div>
-                    </div>
-                </div>`;
-        }
-        const listHtml = rest.length ? rest.map((it, i) => `
-            <div class="lfm-rank-row" onclick="showItemStats('${type}', '${escapeJsStr(it.name)}', '${escapeJsStr(type === 'artist' ? '' : (it.artist || ''))}')">
-                <span class="text-secondary fw-bold">#${i + 2}</span>
-                <div class="min-w-0">
-                    <div class="text-white fw-semibold text-truncate">${escapeHtml(it.name)}</div>
-                    ${type !== 'artist' && it.artist ? `<div class="text-secondary text-truncate" style="font-size:0.68rem;">${escapeHtml(it.artist)}</div>` : ''}
-                </div>
-                <strong class="text-secondary">${formatNumber(it.plays)}</strong>
-            </div>`).join('') : `<div class="p-3 text-secondary small">Sin más elementos en el top 5.</div>`;
-
-        const sharePct = curr.plays && top1 ? Math.round((top1.plays / curr.plays) * 100) : 0;
-        return `
-            <div class="lfm-top3-col">
-                <div class="lfm-cat-header lfm-chamfer ${cls}">
-                    <div>
-                        <div class="lfm-cat-label">${label}</div>
-                        <div class="lfm-cat-num">${formatNumber(items.length)}</div>
-                        <div class="lfm-cat-delta">${buildWeeklyDeltaBadge(items.length, prevCount, false).replace('semana anterior', 'mes anterior')}</div>
-                    </div>
-                    ${buildWeeklySparkline(weekCurr)}
-                </div>
-                ${heroHtml}
-                <div class="lfm-rank-list">${listHtml}</div>
-                <div class="lfm-discovery-card lfm-chamfer">
-                    <div class="text-secondary fw-bold text-uppercase" style="font-size:0.7rem;letter-spacing:0.05em;">${totalLabel}</div>
-                    <div class="text-white fw-black" style="font-size:1.55rem;line-height:1.1;margin:4px 0 2px;">${sharePct}%</div>
-                    <div class="text-secondary" style="font-size:0.72rem;">del total de escuchas en ${escapeHtml(curr.monthName)}</div>
-                </div>
-            </div>`;
-    };
-
-    const avgPerDay = Math.round(curr.plays / curr.daysInMonth);
-    const avgPrevDay = Math.round(prev.plays / prev.daysInMonth);
-    const shareSummaryText = `Mi mes en TuneTracker (${dateRangeLabel}): ${formatNumber(curr.plays)} scrobbles · Top Artista: ${curr.artists[0]?.name || '-'} · Top Track: ${curr.tracks[0]?.name || '-'}`;
-
-    container.innerHTML = `
-        <div class="lfm-report-wrap">
-            ${buildLfmPeriodBarHtml('month')}
-
-            <div class="lfm-date-bar">
-                <button type="button" class="lfm-date-nav-btn" onclick="shiftMonthlyReport(-1)" title="Mes anterior">
-                    Anterior
-                </button>
-                <div class="lfm-date-range-label">${dateRangeLabel}</div>
-                <button type="button" class="lfm-date-nav-btn" onclick="shiftMonthlyReport(1)" ${offset >= 0 ? 'disabled' : ''} title="Mes siguiente">
-                    Siguiente
-                </button>
-            </div>
-
-            <div class="lfm-hatched-divider"></div>
-
-            <div class="lfm-hero-banner">
-                <div class="lfm-hero-grid">
-                    <div>
-                        <div class="lfm-hero-eyebrow">${buildWeeklyDeltaBadge(curr.plays, prev.plays, false).replace('semana anterior', 'mes anterior')}</div>
-                        <div class="lfm-hero-total">${formatNumber(curr.plays)} scrobbles</div>
-                    </div>
-                    <div>
-                        <div class="lfm-hero-chart-legend">
-                            <span><i class="lfm-legend-dot" style="background:#111111;"></i>Este mes</span>
-                            <span><i class="lfm-legend-dot" style="background:#a98d92;"></i>Mes anterior</span>
-                        </div>
-                        <div class="lfm-hero-bars" style="grid-template-columns:repeat(4,1fr);">${heroBarsHtml}</div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="lfm-share-row">
-                <button type="button" class="lfm-share-btn" onclick="shareWeeklyReportSummary('${escapeJsStr(shareSummaryText)}', this)">
-                    <i class="fa-solid fa-share-nodes"></i> Compartir resumen
-                </button>
-            </div>
-
-            <div class="lfm-body">
-                <div class="lfm-top3-grid">
-                    ${buildMonthCol({ type: 'artist', cls: 'artists', label: 'Artistas', topPill: 'Top Artista', items: curr.artists, prevCount: prev.artists.length, totalLabel: 'Dominio del #1' })}
-                    ${buildMonthCol({ type: 'album', cls: 'albums', label: 'Álbumes', topPill: 'Top Álbum', items: curr.albums, prevCount: prev.albums.length, totalLabel: 'Peso del #1' })}
-                    ${buildMonthCol({ type: 'track', cls: 'tracks', label: 'Canciones', topPill: 'Top Track', items: curr.tracks, prevCount: prev.tracks.length, totalLabel: 'Repetición del #1' })}
-                </div>
-
-                <h6 class="lfm-section-heading">Gráficos</h6>
-                <div class="lfm-charts-2col mb-4">
-                    <div class="lfm-chart-card">
-                        <div class="lfm-chart-title">Ratio Musical</div>
-                        <div class="d-flex align-items-center gap-4 flex-wrap">
-                            ${buildWeeklyMusicRatioSvg(curr.tracks.length, prev.tracks.length, curr.albums.length, prev.albums.length, curr.artists.length, prev.artists.length)}
-                            <div class="d-grid gap-3 flex-grow-1">
-                                <div>
-                                    <div class="text-secondary" style="font-size:0.72rem;"><i class="fa-solid fa-music me-1" style="color:#5ba8ff;"></i>Canciones</div>
-                                    <div class="text-white fw-bold">${formatNumber(curr.tracks.length)} <span class="text-secondary fw-normal small">vs. ${formatNumber(prev.tracks.length)}</span></div>
-                                </div>
-                                <div>
-                                    <div class="text-secondary" style="font-size:0.72rem;"><i class="fa-solid fa-compact-disc me-1" style="color:#69f0ae;"></i>Álbumes</div>
-                                    <div class="text-white fw-bold">${formatNumber(curr.albums.length)} <span class="text-secondary fw-normal small">vs. ${formatNumber(prev.albums.length)}</span></div>
-                                </div>
-                                <div>
-                                    <div class="text-secondary" style="font-size:0.72rem;"><i class="fa-solid fa-user me-1" style="color:#c99eff;"></i>Artistas</div>
-                                    <div class="text-white fw-bold">${formatNumber(curr.artists.length)} <span class="text-secondary fw-normal small">vs. ${formatNumber(prev.artists.length)}</span></div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="lfm-chart-card">
-                        <div class="d-flex justify-content-between align-items-center mb-2">
-                            <div class="lfm-chart-title mb-0">Huella de Escucha</div>
-                            <div class="d-flex gap-3" style="font-size:0.68rem;">
-                                <span style="color:#c99eff;"><i class="fa-solid fa-square me-1"></i>Tú</span>
-                                <span class="text-secondary"><i class="fa-solid fa-square me-1"></i>Promedio</span>
-                            </div>
-                        </div>
-                        ${buildWeeklyRadarSvg([
-                            Math.min(1, curr.plays / Math.max(curr.daysInMonth * 30, 1)),
-                            curr.tracks.length && curr.plays ? Math.min(1, curr.tracks.length / curr.plays) : 0.3,
-                            curr.artists.length && curr.plays ? Math.min(1, (curr.artists.length / curr.plays) * 3) : 0.3,
-                            curr.artists[0] && curr.plays ? curr.artists[0].plays / curr.plays : 0.25,
-                            curr.tracks.length ? Math.min(1, (curr.plays / curr.tracks.length) / 5) : 0.3
-                        ], [0.65, 0.35, 0.45, 0.35, 0.5])}
-                    </div>
-                </div>
-
-                <h6 class="lfm-section-heading">Datos Rápidos</h6>
-                <div class="lfm-quick-facts-grid">
-                    <div class="lfm-fact-card lfm-chamfer">
-                        <div class="text-secondary fw-bold small">Tiempo de escucha</div>
-                        <div class="lfm-fact-val">${Number(curr.hours).toFixed(1)} HORAS</div>
-                        <div class="small">${buildWeeklyDeltaBadge(Math.round(curr.hours), Math.round(prev.hours), true).replace('semana anterior', 'mes anterior')}</div>
-                    </div>
-                    <div class="lfm-fact-card lfm-chamfer">
-                        <div class="text-secondary fw-bold small">Promedio diario</div>
-                        <div class="lfm-fact-val">${avgPerDay} /DÍA</div>
-                        <div class="small">${buildWeeklyDeltaBadge(avgPerDay, avgPrevDay, true).replace('semana anterior', 'mes anterior')}</div>
-                    </div>
-                    <div class="lfm-fact-card lfm-chamfer">
-                        <div class="text-secondary fw-bold small">Artista #1 del mes</div>
-                        <div class="lfm-fact-val text-truncate" style="font-size:1.35rem;">${escapeHtml(curr.artists[0]?.name || '—')}</div>
-                        <div class="small text-secondary">${curr.artists[0] ? `${formatNumber(curr.artists[0].plays)} scrobbles` : 'Sin datos'}</div>
-                    </div>
-                </div>
-            </div>
-        </div>`;
-
-    artworkQueue.forEach(item => {
-        resolveSpotifyArtwork(item.name, item.artist, item.type, item.id);
-    });
-}
-
-function renderAnalysisWeekly(container) {
-    if (window.__lfmReportPeriod === 'month') {
-        renderAnalysisMonthlyReport(container);
-        return;
-    }
-    const tracks = window.__analysisTimeline || [];
-    const offset = window.__weeklyReportOffset || 0;
-
-    const monday = getMondayStart(new Date());
-    monday.setDate(monday.getDate() + offset * 7);
-    const sunday = new Date(monday);
-    sunday.setDate(sunday.getDate() + 6);
-    sunday.setHours(23, 59, 59, 999);
-
-    const previousMonday = new Date(monday);
-    previousMonday.setDate(previousMonday.getDate() - 7);
-    const previousSunday = new Date(monday);
-    previousSunday.setMilliseconds(-1);
-
-    const inRange = (track, start, end) => {
-        const uts = parseInt(track.date?.uts || track.uts, 10);
-        if (!uts) return false;
-        const d = new Date(uts * 1000);
-        return d >= start && d <= end;
-    };
-
-    const weekTracks = tracks.filter(t => inRange(t, monday, sunday));
-    const previousTracks = tracks.filter(t => inRange(t, previousMonday, previousSunday));
-    const priorHistoryTracks = tracks.filter(t => {
-        const uts = parseInt(t.date?.uts || t.uts, 10);
-        return uts && new Date(uts * 1000) < monday;
-    });
-
-    const aggregate = (items, keyFn) => {
-        const map = new Map();
-        items.forEach(item => {
-            const key = keyFn(item);
-            if (!key) return;
-            if (!map.has(key)) map.set(key, { count: 0, sample: item });
-            map.get(key).count += 1;
-        });
-        return Array.from(map.entries())
-            .sort((a, b) => b[1].count - a[1].count)
-            .map(([k, v]) => [k, v.count, v.sample]);
-    };
-
-    const topArtists = aggregate(weekTracks, t => getAnalysisTrackArtist(t));
-    const topAlbums = aggregate(weekTracks, t => {
-        const alb = getAnalysisTrackAlbum(t);
-        const art = getAnalysisTrackArtist(t);
-        return alb ? `${alb}|||${art}` : '';
-    });
-    const topTracks = aggregate(weekTracks, t => {
-        const art = getAnalysisTrackArtist(t);
-        return t.name ? `${t.name}|||${art}` : '';
-    });
-
-    const prevArtists = aggregate(previousTracks, t => getAnalysisTrackArtist(t));
-    const prevAlbums = aggregate(previousTracks, t => {
-        const alb = getAnalysisTrackAlbum(t);
-        return alb ? `${alb}|||${getAnalysisTrackArtist(t)}` : '';
-    });
-    const prevTracks = aggregate(previousTracks, t => t.name ? `${t.name}|||${getAnalysisTrackArtist(t)}` : '');
-
-    // Discovery calculations vs prior history
-    const priorArtistSet = new Set(priorHistoryTracks.map(t => getAnalysisTrackArtist(t).toLowerCase()).filter(Boolean));
-    const priorAlbumSet = new Set(priorHistoryTracks.map(t => getAnalysisTrackAlbum(t).toLowerCase()).filter(Boolean));
-    const priorTrackSet = new Set(priorHistoryTracks.map(t => `${(t.name || '').toLowerCase()}|||${getAnalysisTrackArtist(t).toLowerCase()}`));
-
-    const newArtists = topArtists.filter(([name]) => !priorArtistSet.has(name.toLowerCase()));
-    const newAlbums = topAlbums.filter(([key]) => !priorAlbumSet.has(key.split('|||')[0].toLowerCase()));
-    const newTracks = topTracks.filter(([key]) => !priorTrackSet.has(key.toLowerCase()));
-
-    const newArtistPct = topArtists.length ? Math.round((newArtists.length / topArtists.length) * 100) : 0;
-    const newAlbumPct = topAlbums.length ? Math.round((newAlbums.length / topAlbums.length) * 100) : 0;
-    const newTrackPct = topTracks.length ? Math.round((newTracks.length / topTracks.length) * 100) : 0;
-
-    // Daily breakdown (Lun..Dom) for both weeks + daily unique artists/albums/tracks for sparklines
-    const dailyCurr = Array(7).fill(0);
-    const dailyPrev = Array(7).fill(0);
-    const dailyArtistSets = Array.from({ length: 7 }, () => new Set());
-    const dailyAlbumSets = Array.from({ length: 7 }, () => new Set());
-    const dailyTrackSets = Array.from({ length: 7 }, () => new Set());
-    const hourlyCounts = Array(24).fill(0);
-
-    weekTracks.forEach(t => {
-        const uts = parseInt(t.date?.uts || t.uts, 10);
-        if (!uts) return;
-        const d = new Date(uts * 1000);
-        const idx = (d.getDay() + 6) % 7;
-        dailyCurr[idx]++;
-        hourlyCounts[d.getHours()]++;
-        const art = getAnalysisTrackArtist(t);
-        const alb = getAnalysisTrackAlbum(t);
-        if (art) dailyArtistSets[idx].add(art);
-        if (alb) dailyAlbumSets[idx].add(`${alb}|||${art}`);
-        if (t.name) dailyTrackSets[idx].add(`${t.name}|||${art}`);
-    });
-    previousTracks.forEach(t => {
-        const uts = parseInt(t.date?.uts || t.uts, 10);
-        if (!uts) return;
-        const d = new Date(uts * 1000);
-        const idx = (d.getDay() + 6) % 7;
-        dailyPrev[idx]++;
-    });
-
-    const dayNames = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
-    const maxHeroBar = Math.max(...dailyCurr, ...dailyPrev, 1);
-
-    const fmtDateUpper = d => d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }).toUpperCase();
-    const dateRangeLabel = `${fmtDateUpper(monday)} — ${fmtDateUpper(sunday)}`;
-
-    const heroBarsHtml = dayNames.map((day, idx) => {
-        const cH = dailyCurr[idx] > 0 ? Math.max(6, Math.round((dailyCurr[idx] / maxHeroBar) * 100)) : 2;
-        const pH = dailyPrev[idx] > 0 ? Math.max(6, Math.round((dailyPrev[idx] / maxHeroBar) * 100)) : 2;
-        return `
-            <div class="lfm-hero-day-col" title="${day}: ${dailyCurr[idx]} esta semana · ${dailyPrev[idx]} semana anterior">
-                <div class="lfm-hero-bar-pair">
-                    <div class="lfm-hero-bar this-week" style="height:${cH}%;"></div>
-                    <div class="lfm-hero-bar last-week" style="height:${pH}%;"></div>
-                </div>
-                <span class="lfm-hero-day-label">${day}</span>
-            </div>`;
-    }).join('');
-
-    const artworkQueue = [];
-    const buildColumnCard = ({ type, cls, label, topPill, items, prevCount, sparkCounts, newItems, newPct, newLabel }) => {
-        const top1 = items[0];
-        const rest = items.slice(1, 5);
-        const topNew = newItems[0];
-
-        let heroHtml = `<div class="lfm-hero-item-card d-flex align-items-center justify-content-center text-secondary small">Sin datos esta semana</div>`;
-        if (top1) {
-            const [rawKey, count, sample] = top1;
-            const [mainName, subName] = rawKey.includes('|||') ? rawKey.split('|||') : [rawKey, 'Artista #1'];
-            const imgId = `lfm-hero-img-${type}-${Math.random().toString(36).slice(2, 8)}`;
-            const initImg = getInitialImage(sample, mainName, type === 'artist' ? '' : subName, type);
-            artworkQueue.push({ name: mainName, artist: type === 'artist' ? '' : subName, type, id: imgId });
-            heroHtml = `
-                <div class="lfm-hero-item-card" onclick="showItemStats('${type}', '${escapeJsStr(mainName)}', '${escapeJsStr(type === 'artist' ? '' : subName)}')">
-                    <img id="${imgId}" src="${escapeHtml(initImg)}" alt="${escapeHtml(mainName)}" onerror="safeImgError(this)">
-                    <div class="lfm-hero-item-scrim">
-                        <span class="lfm-top-pill ${cls}">${topPill}</span>
-                        <div class="text-white fw-bold text-truncate" style="font-size:1.02rem;">#1 ${escapeHtml(mainName)}</div>
-                        <div class="d-flex justify-content-between align-items-center gap-2" style="font-size:0.75rem;color:#d1d5db;">
-                            <span class="text-truncate">${escapeHtml(subName)}</span>
-                            <strong class="text-white flex-shrink-0">${count}</strong>
-                        </div>
-                    </div>
-                </div>`;
-        }
-
-        const listHtml = rest.length ? rest.map(([rawKey, count], i) => {
-            const [mainName, subName] = rawKey.includes('|||') ? rawKey.split('|||') : [rawKey, ''];
-            return `
-                <div class="lfm-rank-row" onclick="showItemStats('${type}', '${escapeJsStr(mainName)}', '${escapeJsStr(type === 'artist' ? '' : subName)}')">
-                    <span class="text-secondary fw-bold">#${i + 2}</span>
-                    <div class="min-w-0">
-                        <div class="text-white fw-semibold text-truncate">${escapeHtml(mainName)}</div>
-                        ${subName ? `<div class="text-secondary text-truncate" style="font-size:0.68rem;">${escapeHtml(subName)}</div>` : ''}
-                    </div>
-                    <strong class="text-secondary">${count}</strong>
-                </div>`;
-        }).join('') : `<div class="p-3 text-secondary small">Sin más elementos en el top 5.</div>`;
-
-        let discoveryRowHtml = `<div class="text-secondary small mt-2 pt-2 border-top border-white border-opacity-10">Sin nuevos descubrimientos registrados.</div>`;
-        if (topNew) {
-            const [rawKey, count, sample] = topNew;
-            const [mainName, subName] = rawKey.includes('|||') ? rawKey.split('|||') : [rawKey, ''];
-            const dImgId = `lfm-new-img-${type}-${Math.random().toString(36).slice(2, 8)}`;
-            const dInitImg = getInitialImage(sample, mainName, type === 'artist' ? '' : subName, type);
-            artworkQueue.push({ name: mainName, artist: type === 'artist' ? '' : subName, type, id: dImgId });
-            discoveryRowHtml = `
-                <div class="lfm-discovery-row" onclick="showItemStats('${type}', '${escapeJsStr(mainName)}', '${escapeJsStr(type === 'artist' ? '' : subName)}')">
-                    <img id="${dImgId}" class="lfm-discovery-thumb" src="${escapeHtml(dInitImg)}" alt="${escapeHtml(mainName)}" onerror="safeImgError(this)">
-                    <div class="min-w-0">
-                        <div class="text-white fw-bold text-truncate" style="font-size:0.78rem;">#1 ${escapeHtml(mainName)}</div>
-                        ${subName ? `<div class="text-secondary text-truncate" style="font-size:0.68rem;">${escapeHtml(subName)}</div>` : ''}
-                    </div>
-                    <strong class="text-secondary small">${count}</strong>
-                </div>`;
-        }
-
-        return `
-            <div class="lfm-top3-col">
-                <div class="lfm-cat-header lfm-chamfer ${cls}">
-                    <div>
-                        <div class="lfm-cat-label">${label}</div>
-                        <div class="lfm-cat-num">${items.length}</div>
-                        <div class="lfm-cat-delta">${buildWeeklyDeltaBadge(items.length, prevCount, false)}</div>
-                    </div>
-                    ${buildWeeklySparkline(sparkCounts)}
-                </div>
-                ${heroHtml}
-                <div class="lfm-rank-list">${listHtml}</div>
-                <div class="lfm-discovery-card lfm-chamfer">
-                    <div class="text-secondary fw-bold text-uppercase" style="font-size:0.7rem;letter-spacing:0.05em;">${newLabel}</div>
-                    <div class="text-white fw-black" style="font-size:1.55rem;line-height:1.1;margin:4px 0 2px;">${newPct}%</div>
-                    <div class="text-secondary" style="font-size:0.72rem;">${newItems.length} de ${items.length} esta semana</div>
-                    ${discoveryRowHtml}
-                </div>
-            </div>`;
-    };
-
-    // Fingerprint metrics (0..1)
-    const activeDaysCount = dailyCurr.filter(v => v > 0).length;
-    const consistency = activeDaysCount / 7;
-    const discoveryRate = newTrackPct / 100;
-    const variety = weekTracks.length ? topArtists.length / weekTracks.length : 0;
-    const concentration = weekTracks.length && topArtists[0] ? topArtists[0][1] / weekTracks.length : 0;
-    const replayRate = topTracks.length ? Math.min(1, (weekTracks.length / topTracks.length) / 4) : 0;
-
-    // Listening Clock peak
-    const peakHour = hourlyCounts.indexOf(Math.max(...hourlyCounts));
-    const peakHourCount = hourlyCounts[peakHour] || 0;
-
-    // Quick Facts
-    const estMinutes = Math.round(weekTracks.length * 3.5);
-    const estPrevMinutes = Math.round(previousTracks.length * 3.5);
-    const fmtDuration = mins => {
-        if (mins >= 1440) {
-            const d = Math.floor(mins / 1440);
-            const h = Math.round((mins % 1440) / 60);
-            return `${d} ${d === 1 ? 'DÍA' : 'DÍAS'}${h > 0 ? ` ${h}h` : ''}`;
-        }
-        if (mins >= 60) return `${Math.round(mins / 60)} HORAS`;
-        return `${mins} MIN`;
-    };
-    const avgPerDay = Math.round(weekTracks.length / 7);
-    const avgPrevDay = Math.round(previousTracks.length / 7);
-    const maxDayVal = Math.max(...dailyCurr);
-    const maxDayIdx = dailyCurr.indexOf(maxDayVal);
-    const maxDayDate = new Date(monday);
-    maxDayDate.setDate(maxDayDate.getDate() + maxDayIdx);
-    const maxDayLabel = maxDayVal > 0 ? `${maxDayVal} · ${maxDayDate.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).toUpperCase()}` : '0';
-    const maxPrevDayVal = Math.max(...dailyPrev);
-
-    // Daypart segmented bars (Last.fm mint-green segmented ticks style)
-    const dayparts = [
-        { label: 'Madrugada', range: [0, 5] },
-        { label: 'Mañana', range: [6, 11] },
-        { label: 'Tarde', range: [12, 17] },
-        { label: 'Noche', range: [18, 23] }
-    ].map(dp => {
-        let sum = 0;
-        for (let h = dp.range[0]; h <= dp.range[1]; h++) sum += hourlyCounts[h] || 0;
-        return { label: dp.label, count: sum };
-    });
-    const maxDaypart = Math.max(...dayparts.map(d => d.count), 1);
-    const daypartsHtml = dayparts.map(dp => {
-        const filled = dp.count > 0 ? Math.max(1, Math.round((dp.count / maxDaypart) * 16)) : 0;
-        const ticks = Array.from({ length: 16 }, (_, idx) => `<div class="lfm-seg-tick ${idx < filled ? 'filled' : ''}"></div>`).join('');
-        return `
-            <div class="lfm-seg-bar-row">
-                <span class="text-secondary fw-semibold">${dp.label}</span>
-                <div class="lfm-seg-ticks">${ticks}</div>
-                <strong class="text-white text-end">${dp.count}</strong>
-            </div>`;
-    }).join('');
-
-    // 6-week buckets for Top Tags streamgraph
-    const weekBuckets = [];
-    for (let w = 5; w >= 0; w--) {
-        const bStart = new Date(monday);
-        bStart.setDate(bStart.getDate() - w * 7);
-        const bEnd = new Date(bStart);
-        bEnd.setDate(bEnd.getDate() + 6);
-        bEnd.setHours(23, 59, 59, 999);
-        const cnt = tracks.filter(t => inRange(t, bStart, bEnd)).length;
-        weekBuckets.push({
-            label: bEnd.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }),
-            count: cnt
-        });
-    }
-
-    const shareSummaryText = `Mi semana en TuneTracker (${dateRangeLabel}): ${weekTracks.length} scrobbles · Top Artista: ${topArtists[0]?.[0] || '-'} · Top Track: ${topTracks[0]?.[0]?.split('|||')[0] || '-'}`;
-    const tagsChartId = `lfm-top-tags-chart-${Math.random().toString(36).slice(2, 7)}`;
-
-    container.innerHTML = `
-        <div class="lfm-report-wrap">
-            ${buildLfmPeriodBarHtml('week')}
-
-            <div class="lfm-date-bar">
-                <button type="button" class="lfm-date-nav-btn" onclick="shiftWeeklyReport(-1)" title="Semana anterior">
-                    Anterior
-                </button>
-                <div class="lfm-date-range-label">${dateRangeLabel}</div>
-                <button type="button" class="lfm-date-nav-btn" onclick="shiftWeeklyReport(1)" ${offset >= 0 ? 'disabled' : ''} title="Semana siguiente">
-                    Siguiente
-                </button>
-            </div>
-
-            <div class="lfm-hatched-divider"></div>
-
-            <div class="lfm-hero-banner">
-                <div class="lfm-hero-grid">
-                    <div>
-                        <div class="lfm-hero-eyebrow">${buildWeeklyDeltaBadge(weekTracks.length, previousTracks.length, false)}</div>
-                        <div class="lfm-hero-total">${weekTracks.length} scrobbles</div>
-                    </div>
-                    <div>
-                        <div class="lfm-hero-chart-legend">
-                            <span><i class="lfm-legend-dot" style="background:#111111;"></i>Esta semana</span>
-                            <span><i class="lfm-legend-dot" style="background:#a98d92;"></i>Semana anterior</span>
-                        </div>
-                        <div class="lfm-hero-bars">${heroBarsHtml}</div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="lfm-share-row">
-                <button type="button" class="lfm-share-btn" onclick="shareWeeklyReportSummary('${escapeJsStr(shareSummaryText)}', this)">
-                    <i class="fa-solid fa-share-nodes"></i> Compartir resumen
-                </button>
-            </div>
-
-            <div class="lfm-body">
-                <div class="lfm-top3-grid">
-                    ${buildColumnCard({
-                        type: 'artist',
-                        cls: 'artists',
-                        label: 'Artistas',
-                        topPill: 'Top Artista',
-                        items: topArtists,
-                        prevCount: prevArtists.length,
-                        sparkCounts: dailyArtistSets.map(s => s.size),
-                        newItems: newArtists,
-                        newPct: newArtistPct,
-                        newLabel: 'Nuevos Artistas'
-                    })}
-                    ${buildColumnCard({
-                        type: 'album',
-                        cls: 'albums',
-                        label: 'Álbumes',
-                        topPill: 'Top Álbum',
-                        items: topAlbums,
-                        prevCount: prevAlbums.length,
-                        sparkCounts: dailyAlbumSets.map(s => s.size),
-                        newItems: newAlbums,
-                        newPct: newAlbumPct,
-                        newLabel: 'Nuevos Álbumes'
-                    })}
-                    ${buildColumnCard({
-                        type: 'track',
-                        cls: 'tracks',
-                        label: 'Canciones',
-                        topPill: 'Top Track',
-                        items: topTracks,
-                        prevCount: prevTracks.length,
-                        sparkCounts: dailyTrackSets.map(s => s.size),
-                        newItems: newTracks,
-                        newPct: newTrackPct,
-                        newLabel: 'Nuevas Canciones'
-                    })}
-                </div>
-
-                <h6 class="lfm-section-heading">Gráficos</h6>
-                <div class="lfm-charts-2col">
-                    <div class="lfm-chart-card">
-                        <div class="lfm-chart-title">Ratio Musical</div>
-                        <div class="d-flex align-items-center gap-4 flex-wrap">
-                            ${buildWeeklyMusicRatioSvg(topTracks.length, prevTracks.length, topAlbums.length, prevAlbums.length, topArtists.length, prevArtists.length)}
-                            <div class="d-grid gap-3 flex-grow-1">
-                                <div>
-                                    <div class="text-secondary" style="font-size:0.72rem;"><i class="fa-solid fa-music me-1" style="color:#5ba8ff;"></i>Canciones</div>
-                                    <div class="text-white fw-bold">${topTracks.length} <span class="text-secondary fw-normal small">vs. ${prevTracks.length}</span></div>
-                                </div>
-                                <div>
-                                    <div class="text-secondary" style="font-size:0.72rem;"><i class="fa-solid fa-compact-disc me-1" style="color:#69f0ae;"></i>Álbumes</div>
-                                    <div class="text-white fw-bold">${topAlbums.length} <span class="text-secondary fw-normal small">vs. ${prevAlbums.length}</span></div>
-                                </div>
-                                <div>
-                                    <div class="text-secondary" style="font-size:0.72rem;"><i class="fa-solid fa-user me-1" style="color:#c99eff;"></i>Artistas</div>
-                                    <div class="text-white fw-bold">${topArtists.length} <span class="text-secondary fw-normal small">vs. ${prevArtists.length}</span></div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="lfm-chart-card">
-                        <div class="d-flex justify-content-between align-items-center mb-2">
-                            <div class="lfm-chart-title mb-0">Huella de Escucha</div>
-                            <div class="d-flex gap-3" style="font-size:0.68rem;">
-                                <span style="color:#c99eff;"><i class="fa-solid fa-square me-1"></i>Tú</span>
-                                <span class="text-secondary"><i class="fa-solid fa-square me-1"></i>Promedio</span>
-                            </div>
-                        </div>
-                        ${buildWeeklyRadarSvg([consistency, discoveryRate, variety, concentration, replayRate], [0.65, 0.3, 0.45, 0.35, 0.5])}
-                    </div>
-                </div>
-
-                <div class="lfm-chart-card mb-3">
-                    <div class="lfm-chart-title">Top Géneros / Tags</div>
-                    <div id="${tagsChartId}" class="text-secondary small">Calculando etiquetas de tus artistas...</div>
-                </div>
-
-                <div class="lfm-charts-2col mb-4">
-                    <div class="lfm-chart-card">
-                        <div class="lfm-chart-title">Franjas del Día</div>
-                        <div class="pt-2">${daypartsHtml}</div>
-                    </div>
-                    <div class="lfm-chart-card">
-                        <div class="lfm-chart-title">Reloj de Escucha</div>
-                        <div class="d-flex align-items-center gap-4 flex-wrap">
-                            ${buildWeeklyClockSvg(hourlyCounts)}
-                            <div class="d-grid gap-3">
-                                <div>
-                                    <div class="text-secondary" style="font-size:0.72rem;">Hora más activa</div>
-                                    <div class="text-white fw-black fs-4">${String(peakHour).padStart(2, '0')}:00</div>
-                                </div>
-                                <div>
-                                    <div class="text-secondary" style="font-size:0.72rem;">Scrobbles en hora pico</div>
-                                    <div class="text-white fw-black fs-4">${peakHourCount}</div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <h6 class="lfm-section-heading">Datos Rápidos</h6>
-                <div class="lfm-quick-facts-grid">
-                    <div class="lfm-fact-card lfm-chamfer">
-                        <div class="text-secondary fw-bold small">Tiempo de escucha</div>
-                        <div class="lfm-fact-val">${fmtDuration(estMinutes)}</div>
-                        <div class="small">${buildWeeklyDeltaBadge(estMinutes, estPrevMinutes, true)}</div>
-                    </div>
-                    <div class="lfm-fact-card lfm-chamfer">
-                        <div class="text-secondary fw-bold small">Promedio de scrobbles</div>
-                        <div class="lfm-fact-val">${avgPerDay} /DÍA</div>
-                        <div class="small">${buildWeeklyDeltaBadge(avgPerDay, avgPrevDay, true)}</div>
-                    </div>
-                    <div class="lfm-fact-card lfm-chamfer">
-                        <div class="text-secondary fw-bold small">Día más activo</div>
-                        <div class="lfm-fact-val">${maxDayLabel}</div>
-                        <div class="small text-secondary">${maxPrevDayVal ? `vs. ${maxPrevDayVal} (semana anterior)` : 'sin semana previa'}</div>
-                    </div>
-                </div>
-            </div>
-        </div>`;
-
-    artworkQueue.forEach(item => {
-        resolveSpotifyArtwork(item.name, item.artist, item.type, item.id);
-    });
-    hydrateWeeklyTopTags(topArtists, weekBuckets, tagsChartId);
-}
-
-function renderAnalysisPatterns(container) {
-    const insights = window.__analysisInsights;
-    const habits = insights?.habits || {};
-    const hourly = Array.isArray(habits.hourly) ? habits.hourly : [];
-    const weekdayValues = Array.isArray(habits.weekday) ? habits.weekday : [];
-    const weekdayNames = habits.weekdayNames || ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-    const records = insights?.records || {};
-
-    const maxHour = Math.max(...hourly, 1);
-    const hourlyBars = hourly.map((count, hour) => `
-        <div class="analysis-bar-row">
-            <span class="analysis-bar-label">${String(hour).padStart(2, '0')}h</span>
-            <div class="analysis-bar-track"><div class="analysis-bar-fill" style="width:${Math.round((count / maxHour) * 100)}%;"></div></div>
-            <span class="text-secondary" style="width:38px;text-align:right;font-size:.62rem;">${formatNumber(count)}</span>
-        </div>`).join('');
-    const maxWeekday = Math.max(...weekdayValues, 1);
-    const dayBars = weekdayValues.map((count, index) => `
-        <div class="analysis-bar-row">
-            <span class="analysis-bar-label">${escapeHtml(weekdayNames[index]?.slice(0, 3) || '')}</span>
-            <div class="analysis-bar-track"><div class="analysis-bar-fill" style="width:${Math.round((count / maxWeekday) * 100)}%;background:linear-gradient(90deg,#06b6d4,#38bdf8);"></div></div>
-            <span class="text-secondary" style="width:38px;text-align:right;font-size:.62rem;">${formatNumber(count)}</span>
-        </div>`).join('');
-    const topDayDate = records.topDay?.date
-        ? new Date(`${records.topDay.date}T12:00:00Z`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' })
-        : 'Sin datos';
-
-    container.innerHTML = `
-        <div class="analysis-layout">
-            <div><div class="analysis-overview-card"><div class="apple-eyebrow text-warning mb-1">HORARIOS</div><h5 class="text-white fw-bold mb-3">Actividad por hora</h5><div style="max-height:390px;overflow-y:auto;padding-right:4px;">${hourlyBars || '<div class="text-secondary">Sin datos.</div>'}</div></div></div>
-            <div>
-                <div class="analysis-overview-card mb-3"><div class="apple-eyebrow text-info mb-1">DÍAS</div><h5 class="text-white fw-bold mb-3">Tu semana habitual</h5>${dayBars || '<div class="text-secondary">Sin datos.</div>'}</div>
-                <div class="analysis-overview-card"><div class="apple-eyebrow text-warning mb-1">RÉCORDS</div><div class="d-grid gap-2">
-                    <div class="d-flex justify-content-between"><span class="text-secondary small">Día récord</span><strong class="text-white">${formatNumber(records.topDay?.count || 0)}</strong></div>
-                    <div class="d-flex justify-content-between"><span class="text-secondary small">Fecha</span><strong class="text-white small">${topDayDate}</strong></div>
-                    <div class="d-flex justify-content-between"><span class="text-secondary small">Días activos</span><strong class="text-white">${formatNumber(records.totalDaysActive || 0)}</strong></div>
-                    <div class="d-flex justify-content-between"><button type="button" class="btn btn-sm btn-outline-secondary rounded-pill text-secondary" onclick="openRecordsModal()">Ver récords</button><button type="button" class="btn btn-sm btn-outline-secondary rounded-pill text-secondary" onclick="openHabitsModal()">Detalle</button></div>
-                </div></div>
-            </div>
-        </div>`;
-}
-
-function renderAnalysisSummary(container) {
-    const db = window.__analysisDb;
-    const insights = window.__analysisInsights;
-    const yearlyOverviews = Object.keys(db.yearlyTops || {})
-        .filter(year => /^\d{4}$/.test(year))
-        .sort((a, b) => Number(a) - Number(b))
-        .map(year => getUnifiedYearOverview(db, year))
-        .filter(item => item.artists?.[0]);
-    const maxArtistPlays = Math.max(...yearlyOverviews.map(item => item.artists[0].plays || 0), 1);
-    const evolution = yearlyOverviews.map(item => {
-        const artist = item.artists[0];
-        return `
-            <div class="analysis-bar-row">
-                <span class="analysis-bar-label">${item.year}</span>
-                <div class="analysis-bar-track"><div class="analysis-bar-fill" style="width:${Math.min(100, Math.max(8, (artist.plays / maxArtistPlays) * 100))}%;"></div></div>
-                <span class="text-white text-truncate" style="width: 105px; font-size: 0.68rem;" title="${escapeHtml(artist.name)}">${escapeHtml(artist.name)}</span>
-            </div>
-        `;
-    }).join('');
-
+    const insights = await loadInsightsData();
     const habits = insights?.habits || {};
     const hourly = Array.isArray(habits.hourly) ? habits.hourly : [];
     const weekdays = Array.isArray(habits.weekday) ? habits.weekday : [];
     const weekdayNames = habits.weekdayNames || ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
     const maxHourly = Math.max(...hourly, 1);
     const maxWeekday = Math.max(...weekdays, 1);
-    const hourlyBars = hourly.filter((_, hour) => hour % 2 === 0).map((count, hour) => `
-        <div class="analysis-bar-row">
-            <span class="analysis-bar-label">${String(hour).padStart(2, '0')}h</span>
-            <div class="analysis-bar-track"><div class="analysis-bar-fill" style="width:${Math.round((count / maxHourly) * 100)}%;"></div></div>
-            <span class="text-secondary" style="width: 42px; text-align: right; font-size: 0.65rem;">${formatNumber(count)}</span>
-        </div>
-    `).join('');
+    const hourlyBars = hourly
+        .map((count, hour) => ({ count, hour }))
+        .filter(({ hour }) => hour % 2 === 0)
+        .map(({ count, hour }) => `
+            <div class="analysis-bar-row">
+                <span class="analysis-bar-label">${String(hour).padStart(2, '0')}h</span>
+                <div class="analysis-bar-track"><div class="analysis-bar-fill" style="width:${Math.round((count / maxHourly) * 100)}%;"></div></div>
+                <span class="text-secondary" style="width: 42px; text-align: right; font-size: 0.65rem;">${formatNumber(count)}</span>
+            </div>
+        `).join('');
     const weekdayBars = weekdays.map((count, index) => `
         <div class="analysis-bar-row">
             <span class="analysis-bar-label">${escapeHtml(weekdayNames[index] || '')}</span>
@@ -13307,56 +12146,23 @@ function renderAnalysisSummary(container) {
         </div>
     `).join('');
 
-    const topDay = insights?.records?.topDay;
-    const monthlyTotals = [];
-    Object.entries(db.yearlyTops || {}).forEach(([year, yearData]) => {
-        Object.entries(yearData?.months || {}).forEach(([month, monthData]) => {
-            const plays = Number(monthData?.plays) || (monthData?.tracks || []).reduce((sum, track) => sum + (track.plays || 0), 0);
-            if (plays > 0) monthlyTotals.push({ year, month: Number(month), plays });
-        });
-    });
-    monthlyTotals.sort((a, b) => b.plays - a.plays);
-    const topMonth = monthlyTotals[0];
-    const topMonthLabel = topMonth ? `${MONTH_NAMES[topMonth.month - 1]} ${topMonth.year}` : 'Sin datos';
-    const topDayLabel = topDay?.date ? new Date(`${topDay.date}T12:00:00Z`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Sin datos';
-
     container.innerHTML = `
-        <div class="row g-2 mb-3">
-            <div class="col-6 col-md-3"><div class="analysis-week-stat"><div class="text-secondary small">Scrobbles</div><div class="text-white fw-bold fs-5">${formatNumber(db.summary?.validStreams || 0)}</div></div></div>
-            <div class="col-6 col-md-3"><div class="analysis-week-stat"><div class="text-secondary small">Tiempo</div><div class="text-white fw-bold fs-5">${formatNumber(db.summary?.totalHours)} h</div></div></div>
-            <div class="col-6 col-md-3"><div class="analysis-week-stat"><div class="text-secondary small">Artistas</div><div class="text-white fw-bold fs-5">${formatNumber(db.summary?.totalArtists || 0)}</div></div></div>
-            <div class="col-6 col-md-3"><div class="analysis-week-stat"><div class="text-secondary small">Álbumes</div><div class="text-white fw-bold fs-5">${formatNumber(db.summary?.totalAlbums || 0)}</div></div></div>
-        </div>
-        <div class="analysis-layout">
-            <div>
-                <div class="analysis-overview-card mb-3">
-                    <div class="apple-eyebrow text-primary mb-1"><i class="fa-solid fa-arrow-trend-up me-1"></i>EVOLUCIÓN DE ARTISTAS</div>
-                    <h5 class="text-white fw-bold mb-3">Quién definió cada etapa</h5>
-                    ${evolution || '<div class="text-secondary small">No hay evolución anual disponible.</div>'}
+        <div class="profile-flat-section">
+            <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+                <div>
+                    <div class="profile-flat-eyebrow text-info mb-1"><i class="fa-solid fa-clock me-1"></i>Horarios y días</div>
+                    <h5 class="text-white fw-bold mb-0" style="font-size: 1rem;">Cuándo escuchas más música</h5>
                 </div>
-                <div class="analysis-overview-card">
-                    <div class="apple-eyebrow text-warning mb-1"><i class="fa-solid fa-fire me-1"></i>PERIODOS MÁS INTENSOS</div>
-                    <h5 class="text-white fw-bold mb-3">Tus picos de escucha</h5>
-                    <div class="row g-2">
-                        <div class="col-12 col-md-6"><div class="weekly-wrapped-stat"><div class="text-secondary" style="font-size:0.68rem;">Día con más reproducciones</div><div class="text-warning fw-bold fs-5">${formatNumber(topDay?.count || 0)}</div><div class="text-secondary" style="font-size:0.68rem;">${topDayLabel}</div></div></div>
-                        <div class="col-12 col-md-6"><div class="weekly-wrapped-stat"><div class="text-secondary" style="font-size:0.68rem;">Mes con más reproducciones</div><div class="text-warning fw-bold fs-5">${formatNumber(topMonth?.plays || 0)}</div><div class="text-secondary" style="font-size:0.68rem;">${topMonthLabel}</div></div></div>
-                    </div>
-                </div>
+                <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 text-secondary" style="font-size: 0.7rem;" onclick="openHabitsModal()">Detalle</button>
             </div>
-            <div>
-                <div class="analysis-overview-card">
-                    <div class="apple-eyebrow text-info mb-1"><i class="fa-solid fa-clock me-1"></i>HORARIOS Y DÍAS</div>
-                    <h5 class="text-white fw-bold mb-3">Cuándo escuchas más música</h5>
-                    <div class="row g-3">
-                        <div class="col-12 col-md-6"><div class="text-secondary mb-2" style="font-size:0.68rem;">Horas del día</div>${hourlyBars || '<div class="text-secondary small">Sin datos.</div>'}</div>
-                        <div class="col-12 col-md-6"><div class="text-secondary mb-2" style="font-size:0.68rem;">Días de la semana</div>${weekdayBars || '<div class="text-secondary small">Sin datos.</div>'}</div>
-                    </div>
-                </div>
+            <div class="row g-4">
+                <div class="col-12 col-md-6"><div class="text-secondary mb-2" style="font-size:0.70rem;">Horas del día</div>${hourlyBars || '<div class="text-secondary small">Sin datos.</div>'}</div>
+                <div class="col-12 col-md-6"><div class="text-secondary mb-2" style="font-size:0.70rem;">Días de la semana</div>${weekdayBars || '<div class="text-secondary small">Sin datos.</div>'}</div>
             </div>
         </div>
     `;
 }
-window.renderAnalysisOverview = renderAnalysisOverview;
+window.renderProfileSummaryInsights = renderProfileSummaryInsights;
 
 async function refreshHomeView() {
     try {
@@ -13612,26 +12418,34 @@ async function renderProfileSection() {
     applyUserProfileIdentityToUI();
     const container = document.getElementById('profile-section-content');
     if (!container) return;
-    renderWeeklyWrapped();
     const [db] = await Promise.all([
         getActiveDatabase(),
         isAppOwner() ? loadTidalEstimates().catch(() => null) : Promise.resolve(null)
     ]);
+    if (db && db._isFastCache && !isDemoMode() && isAppOwner()) {
+        getActiveDatabase(true).then(fullDb => {
+            if (fullDb && currentActiveView === 'profile') {
+                renderProfileRecords(fullDb);
+                renderProfileTimeline(fullDb);
+                renderProfileSummaryInsights(fullDb);
+                updateProfileHeroStats(lastEngagementInfo, fullDb);
+            }
+        }).catch(() => {});
+    }
     if (!isDemoMode()) {
         fetchLastFmDelta().then(() => {
-            renderWeeklyWrapped();
-            if (db) {
-                renderMonthlyWrapped(db);
-                renderProfileTimeline(db);
-                updateProfileHeroStats(lastEngagementInfo, db);
+            const activeDb = unifiedDb || db;
+            if (activeDb) {
+                renderProfileTimeline(activeDb);
+                updateProfileHeroStats(lastEngagementInfo, activeDb);
             }
         });
     }
     updateProfileHeroStats(lastEngagementInfo, db);
     if (db) {
-        renderMonthlyWrapped(db);
-        renderProfileRecords();
+        renderProfileRecords(db);
         renderProfileTimeline(db);
+        renderProfileSummaryInsights(db);
     }
     if (lastEngagementInfo) {
         renderProgressModal(lastEngagementInfo);
@@ -13918,7 +12732,7 @@ function renderMonthlyWrapped(db) {
     if (!artCache[coverKey]) resolveSpotifyArtwork(topTrack.name, topTrack.artist, 'track', null);
 }
 
-async function renderProfileRecords() {
+async function renderProfileRecords(db = null) {
     const box = document.getElementById('profile-records');
     const challengeSlot = document.getElementById('profile-challenge-slot');
     if (!box) return;
@@ -13928,7 +12742,7 @@ async function renderProfileRecords() {
         box.innerHTML = '';
         box.classList.add('d-none');
         if (challengeSlot) {
-            challengeSlot.classList.remove('col-lg-6');
+            challengeSlot.classList.remove('col-lg-5');
             challengeSlot.classList.add('col-lg-12');
         }
         return;
@@ -13936,19 +12750,50 @@ async function renderProfileRecords() {
     box.classList.remove('d-none');
     if (challengeSlot) {
         challengeSlot.classList.remove('col-lg-12');
-        challengeSlot.classList.add('col-lg-6');
+        challengeSlot.classList.add('col-lg-5');
     }
+    const activeDb = db || unifiedDb || spotifyDb;
+    const monthlyTotals = [];
+    Object.entries(activeDb?.yearlyTops || {}).forEach(([year, yearData]) => {
+        Object.entries(yearData?.months || {}).forEach(([month, monthData]) => {
+            const plays = Number(monthData?.plays) || (monthData?.tracks || []).reduce((sum, track) => sum + (track.plays || 0), 0);
+            if (plays > 0) monthlyTotals.push({ year, month: Number(month), plays });
+        });
+    });
+    monthlyTotals.sort((a, b) => b.plays - a.plays);
+    const topMonth = monthlyTotals[0];
+    const topMonthLabel = topMonth ? `${MONTH_NAMES[topMonth.month - 1]} ${topMonth.year}` : 'Sin datos';
     const date = new Date(`${records.topDay.date}T12:00:00Z`).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
     box.innerHTML = `
-        <div class="profile-feature-card" style="background: radial-gradient(circle at 90% 0%, rgba(234,179,8,0.16), transparent 34%), linear-gradient(145deg, #1d1a13, #111217 72%); border-color: rgba(234,179,8,0.25);">
+        <div class="profile-flat-section">
             <div class="d-flex align-items-center justify-content-between gap-3 mb-3">
-                <div><div class="feature-label text-warning mb-1"><i class="fa-solid fa-trophy me-1"></i>RÉCORDS</div><h5 class="text-white fw-bold mb-0">Tus marcas personales</h5></div>
+                <div>
+                    <div class="profile-flat-eyebrow text-warning mb-1"><i class="fa-solid fa-trophy me-1"></i>Récords</div>
+                    <h5 class="text-white fw-bold mb-0" style="font-size: 1rem;">Tus marcas personales</h5>
+                </div>
                 <button class="btn btn-sm btn-outline-warning rounded-pill px-3" style="font-size: 0.7rem;" onclick="openRecordsModal()">Ver historial</button>
             </div>
-            <div class="row g-2">
-                <div class="col-12 col-md-4"><div class="weekly-wrapped-stat"><div class="text-secondary" style="font-size: 0.68rem;">Día más intenso</div><div class="text-warning fw-bold fs-5">${formatNumber(records.topDay.count)}</div><div class="text-secondary" style="font-size: 0.68rem;">${date}</div></div></div>
-                <div class="col-6 col-md-4"><div class="weekly-wrapped-stat"><div class="text-secondary" style="font-size: 0.68rem;">Días activos</div><div class="text-white fw-bold fs-5">${formatNumber(records.totalDaysActive)}</div><div class="text-secondary" style="font-size: 0.68rem;">en tu historial</div></div></div>
-                <div class="col-6 col-md-4"><div class="weekly-wrapped-stat"><div class="text-secondary" style="font-size: 0.68rem;">Promedio diario</div><div class="text-white fw-bold fs-5">${records.avgPlaysPerDay}</div><div class="text-secondary" style="font-size: 0.68rem;">streams por día</div></div></div>
+            <div class="profile-records-grid">
+                <div class="profile-record-metric">
+                    <span class="text-secondary" style="font-size: 0.70rem;">Día más intenso</span>
+                    <strong class="text-warning fs-5" style="font-variant-numeric: tabular-nums;">${formatNumber(records.topDay.count)}</strong>
+                    <span class="text-secondary" style="font-size: 0.70rem;">${date}</span>
+                </div>
+                <div class="profile-record-metric">
+                    <span class="text-secondary" style="font-size: 0.70rem;">Mes récord</span>
+                    <strong class="text-warning fs-5" style="font-variant-numeric: tabular-nums;">${formatNumber(topMonth?.plays || 0)}</strong>
+                    <span class="text-secondary" style="font-size: 0.70rem;">${topMonthLabel}</span>
+                </div>
+                <div class="profile-record-metric">
+                    <span class="text-secondary" style="font-size: 0.70rem;">Días activos</span>
+                    <strong class="text-white fs-5" style="font-variant-numeric: tabular-nums;">${formatNumber(records.totalDaysActive)}</strong>
+                    <span class="text-secondary" style="font-size: 0.70rem;">en tu historial</span>
+                </div>
+                <div class="profile-record-metric">
+                    <span class="text-secondary" style="font-size: 0.70rem;">Promedio diario</span>
+                    <strong class="text-white fs-5" style="font-variant-numeric: tabular-nums;">${records.avgPlaysPerDay}</strong>
+                    <span class="text-secondary" style="font-size: 0.70rem;">streams por día</span>
+                </div>
             </div>
         </div>
     `;
@@ -14003,10 +12848,13 @@ function renderProfileTimeline(db) {
         `;
     }).filter(Boolean).slice(0, 8).join('');
     box.innerHTML = `
-        <div class="profile-feature-card">
-            <div class="feature-label text-primary mb-1"><i class="fa-solid fa-timeline me-1"></i>TIMELINE MUSICAL</div>
-            <div class="d-flex align-items-center justify-content-between mb-3"><h5 class="text-white fw-bold mb-0">Tus eras musicales</h5><span class="text-secondary" style="font-size: 0.68rem;">${years.length} años registrados</span></div>
-            <div>${items || '<div class="text-secondary small">Aún no hay suficientes años para construir tu timeline.</div>'}</div>
+        <div class="profile-flat-section">
+            <div class="profile-flat-eyebrow text-primary mb-1"><i class="fa-solid fa-timeline me-1"></i>Timeline musical</div>
+            <div class="d-flex align-items-center justify-content-between mb-3">
+                <h5 class="text-white fw-bold mb-0" style="font-size: 1rem;">Tus eras musicales</h5>
+                <span class="text-secondary" style="font-size: 0.68rem;">${years.length} ${years.length === 1 ? 'año registrado' : 'años registrados'}</span>
+            </div>
+            <div class="profile-timeline-scroll" tabindex="0" aria-label="Historial anual de eras musicales">${items || '<div class="text-secondary small">Aún no hay suficientes años para construir tu timeline.</div>'}</div>
         </div>
     `;
 }

@@ -54,9 +54,6 @@
                 <button class="desktop-nav-btn" data-tab="catalog" type="button">
                     <span>Tops & Catálogo</span>
                 </button>
-                <button class="desktop-nav-btn" data-tab="hub" type="button">
-                    <span>Análisis & Historial</span>
-                </button>
                 <button class="desktop-nav-btn owner-only-element d-none" data-tab="curator" id="desktop-tab-curator" type="button">
                     <span>Playlists Semestrales</span>
                 </button>
@@ -583,39 +580,7 @@
             </div>
 
             <!-- ============================================== -->
-            <!-- VISTA 3: EXPERIENCIAS & JUEGOS HUB             -->
-            <!-- ============================================== -->
-            <div id="section-hub" class="dashboard-section d-none">
-                <div class="d-flex align-items-end justify-content-between mb-3 flex-wrap gap-2">
-                    <div>
-                        <div class="apple-eyebrow"><i class="fa-solid fa-chart-pie text-primary me-1"></i>Tu evolución musical</div>
-                        <h4 class="apple-headline-gradient mb-0">Análisis & Historial</h4>
-                    </div>
-                    <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill text-secondary" onclick="openCapsuleModal()">
-                        <i class="fa-solid fa-clock-rotate-left me-1"></i>Cápsula
-                    </button>
-                </div>
-
-                <nav class="analysis-secondary-tabs mb-3" aria-label="Secciones de análisis">
-                    <button type="button" class="analysis-secondary-tab active" data-analysis-tab="timeline" onclick="switchAnalysisTab('timeline')">
-                        <i class="fa-solid fa-timeline me-1"></i>Timeline
-                    </button>
-                    <button type="button" class="analysis-secondary-tab" data-analysis-tab="summary" onclick="switchAnalysisTab('summary')">
-                        <i class="fa-solid fa-chart-simple me-1"></i>Resumen
-                    </button>
-                    <button type="button" class="analysis-secondary-tab" data-analysis-tab="weekly" onclick="switchAnalysisTab('weekly')">
-                        <i class="fa-solid fa-calendar-week me-1"></i>Semanal
-                    </button>
-                    <button type="button" class="analysis-secondary-tab" data-analysis-tab="patterns" onclick="switchAnalysisTab('patterns')">
-                        <i class="fa-solid fa-chart-column me-1"></i>Hábitos
-                    </button>
-                </nav>
-
-                <div id="analysis-overview"></div>
-            </div>
-
-            <!-- ============================================== -->
-            <!-- VISTA 4: HACEDOR DE TRACKLIST / CURADOR        -->
+            <!-- VISTA 3: HACEDOR DE TRACKLIST / CURADOR        -->
             <!-- ============================================== -->
             <div id="section-curator" class="dashboard-section d-none">
                 <div class="home-card p-3 p-md-4 mb-3">
@@ -917,7 +882,7 @@
                         </div>
                         <div class="profile-hero-stat">
                             <span class="profile-hero-stat-label">Racha diaria</span>
-                            <strong class="profile-hero-stat-value"><span id="profile-stat-streak">0</span> días</strong>
+                            <strong class="profile-hero-stat-value"><span id="profile-stat-streak">0</span> <span id="profile-stat-streak-unit">días</span></strong>
                             <span class="profile-hero-stat-sub">Mejor: <span id="profile-stat-best-streak">0</span></span>
                         </div>
                         <div class="profile-hero-stat">
@@ -928,24 +893,24 @@
                     </div>
                 </section>
 
-                <div class="row g-3 mb-3 align-items-start">
-                    <div id="profile-section-content" class="col-12 col-lg-7 d-flex flex-column gap-3">
+                <div id="wrapped-teaser" class="mb-4"></div>
+
+                <div class="row g-4 mb-4 align-items-start">
+                    <div id="profile-section-content" class="col-12 col-lg-7 d-flex flex-column gap-4">
                         <div class="text-center py-5 text-secondary">
                             <div class="spinner-border spinner-border-sm me-2 text-primary"></div>
                             Cargando tu progreso y nivel...
                         </div>
                     </div>
-                    <div id="profile-timeline" class="col-12 col-lg-5"></div>
+                    <div id="profile-timeline" class="col-12 col-lg-5 profile-timeline-col"></div>
                 </div>
 
-                <div class="row g-3 mb-3 align-items-stretch">
-                    <div id="profile-challenge-slot" class="col-12 col-lg-6"></div>
-                    <div id="profile-records" class="col-12 col-lg-6"></div>
+                <div class="row g-4 mb-4 pt-4 profile-section-divider align-items-start">
+                    <div id="profile-challenge-slot" class="col-12 col-lg-5"></div>
+                    <div id="profile-records" class="col-12 col-lg-7"></div>
                 </div>
 
-                <div id="wrapped-teaser" class="mb-3"></div>
-                <div id="weekly-wrapped" class="mb-3"></div>
-                <div id="monthly-wrapped" class="mb-3"></div>
+                <div id="profile-summary-insights" class="pt-4 profile-section-divider"></div>
             </div>
 
         </div>
@@ -1600,7 +1565,7 @@
     <script src="/stats-engine.js?v=2"></script>
     <script src="/live-scrobble.js?v=2"></script>
     <script src="/profile-utils.js?v=1"></script>
-    <script src="/app.js?v=106"></script>
+    <script src="/app.js?v=109"></script>
 
     <!-- Barra de Navegación Inferior Móvil (Bottom Navigation Bar) -->
     <nav id="bottom-nav-bar" class="bottom-nav-bar d-none">
@@ -1611,10 +1576,6 @@
         <button class="bottom-nav-item" data-tab="catalog" onclick="switchAppView('catalog')">
             <i class="fa-solid fa-chart-simple"></i>
             <span>Tops</span>
-        </button>
-        <button class="bottom-nav-item" data-tab="hub" onclick="switchAppView('hub')">
-            <i class="fa-solid fa-chart-pie"></i>
-            <span>Análisis</span>
         </button>
         <button class="bottom-nav-item owner-only-element d-none" data-tab="curator" id="bottom-tab-curator" onclick="switchAppView('curator')">
             <i class="fa-solid fa-wand-magic-sparkles"></i>
