@@ -7830,9 +7830,103 @@ async function loadUsedPlaylistTracksFromSupabase(force = false) {
     return curatorSavedPlaylists;
 }
 
+function normalizeCuratorText(str) {
+    return (str || '')
+        .toString()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]/g, '');
+}
+
+function cleanCuratorTitleKey(str) {
+    const base = (str || '')
+        .toString()
+        .replace(/\u00a0/g, ' ')
+        .replace(/\s*\((?:feat\.?|ft\.?|featuring|with)[^)]*\)/gi, '')
+        .replace(/\s*\[(?:feat\.?|ft\.?|featuring|with)[^\]]*\]/gi, '')
+        .replace(/\s*-\s*(?:\d{4}\s+)?remaster(?:ed)?(?:\s+version)?.*$/gi, '')
+        .replace(/\s*-\s*(?:single|bonus track|radio edit|deluxe|from\s+.*|set me free).*$/gi, '')
+        .replace(/\s*\((?:remaster(?:ed)?|\d{4}\s+remaster|set me free|bonus track|radio edit|single|explicit|clean)[^)]*\)/gi, '')
+        .trim();
+    return normalizeCuratorText(base || str);
+}
+
+function extractCuratorArtistKeys(artistStr, titleStr = '') {
+    const raw = (artistStr || '').toString().replace(/\u00a0/g, ' ');
+    const cleaned = raw
+        .replace(/\s*\((?:feat\.?|ft\.?|featuring|with)\s+([^)]+)\)/gi, ', $1')
+        .replace(/\s*\[(?:feat\.?|ft\.?|featuring|with)\s+([^\]]+)\]/gi, ', $1')
+        .replace(/\s+(?:feat\.?|ft\.?|featuring|with)\s+/gi, ', ')
+        .replace(/\s+[x×]\s+/gi, ', ')
+        .replace(/\s*[;&]\s*/g, ', ');
+    const parts = cleaned.split(',').map(p => normalizeCuratorText(p)).filter(Boolean);
+
+    const tRaw = (titleStr || '').toString().replace(/\u00a0/g, ' ');
+    const featMatch = tRaw.match(/[\[(](?:feat\.?|ft\.?|featuring|with)\s+([^\])]+)[\])]/i);
+    if (featMatch && featMatch[1]) {
+        const extra = featMatch[1]
+            .replace(/\s+(?:feat\.?|ft\.?|featuring|with)\s+/gi, ', ')
+            .replace(/\s*[;&]\s*/g, ', ');
+        extra.split(',').forEach(p => {
+            const k = normalizeCuratorText(p);
+            if (k) parts.push(k);
+        });
+    }
+
+    return new Set(parts);
+}
+
+function findUsedTrackEntry(usedIndex, name, artist, uri = '') {
+    if (!usedIndex) return null;
+    const exactKey = `${normalizeKey(name)}:::${normalizeKey(artist || '')}`;
+    if (usedIndex.usedByKey?.has(exactKey)) return usedIndex.usedByKey.get(exactKey);
+    const normExactKey = `${normalizeCuratorText(name)}:::${normalizeCuratorText(artist || '')}`;
+    if (usedIndex.usedByKey?.has(normExactKey)) return usedIndex.usedByKey.get(normExactKey);
+    if (uri && usedIndex.usedByUri?.has(uri)) return usedIndex.usedByUri.get(uri);
+
+    const titleKey = cleanCuratorTitleKey(name);
+    if (!titleKey || !usedIndex.usedByTitleArtists?.has(titleKey)) return null;
+    const candidateArtists = extractCuratorArtistKeys(artist, name);
+    if (candidateArtists.size === 0) return null;
+
+    const bucket = usedIndex.usedByTitleArtists.get(titleKey);
+    for (const item of bucket) {
+        for (const a of candidateArtists) {
+            if (item.artists.has(a)) return item.entry;
+        }
+    }
+    return null;
+}
+
+function registerUsedTrackEntry(usedByKey, usedByUri, usedByTitleArtists, t, entry) {
+    if (!t) return;
+    const tName = t.name || t.track || t.title || '';
+    const tArtist = t.artist || t.artistName || '';
+    if (tName) {
+        const k = `${normalizeKey(tName)}:::${normalizeKey(tArtist)}`;
+        if (!usedByKey.has(k)) usedByKey.set(k, entry);
+        const normK = `${normalizeCuratorText(tName)}:::${normalizeCuratorText(tArtist)}`;
+        if (!usedByKey.has(normK)) usedByKey.set(normK, entry);
+
+        const titleKey = cleanCuratorTitleKey(tName);
+        const artistSet = extractCuratorArtistKeys(tArtist, tName);
+        if (titleKey && artistSet.size > 0) {
+            const list = usedByTitleArtists.get(titleKey) || [];
+            list.push({ entry, artists: artistSet });
+            usedByTitleArtists.set(titleKey, list);
+        }
+    }
+    const uri = t.uri || (t.spotify_track_id ? `spotify:track:${t.spotify_track_id}` : '');
+    if (uri && !usedByUri.has(uri)) {
+        usedByUri.set(uri, entry);
+    }
+}
+
 function getUsedTracksFromSavedPlaylists(currentYear, currentHalf) {
     const usedByKey = new Map();
     const usedByUri = new Map();
+    const usedByTitleArtists = new Map();
     let checkedPlaylistsCount = 0;
     const currentCycleKey = currentYear && currentHalf ? `${currentYear}-${currentHalf}` : '';
 
@@ -7853,19 +7947,7 @@ function getUsedTracksFromSavedPlaylists(currentYear, currentHalf) {
         const playlistName = (row.settings?.playlist_name || row.id || 'Playlist').trim();
         const entry = { label: playlistName, type: 'molva' };
 
-        row.selected_tracks.forEach(t => {
-            if (!t) return;
-            const tName = t.name || t.track || t.title || '';
-            const tArtist = t.artist || t.artistName || '';
-            const k = `${normalizeKey(tName)}:::${normalizeKey(tArtist)}`;
-            if (tName && !usedByKey.has(k)) {
-                usedByKey.set(k, entry);
-            }
-            const uri = t.uri || (t.spotify_track_id ? `spotify:track:${t.spotify_track_id}` : '');
-            if (uri && !usedByUri.has(uri)) {
-                usedByUri.set(uri, entry);
-            }
-        });
+        row.selected_tracks.forEach(t => registerUsedTrackEntry(usedByKey, usedByUri, usedByTitleArtists, t, entry));
     });
 
     // 2. Borradores guardados de OTROS semestres (para no repetir canciones antes de publicar a Molva)
@@ -7876,22 +7958,10 @@ function getUsedTracksFromSavedPlaylists(currentYear, currentHalf) {
         const draftLabel = `${draft.year}-${draft.half}`;
         const entry = { label: draftLabel, type: 'draft' };
 
-        draft.tracks.forEach(t => {
-            if (!t) return;
-            const tName = t.name || t.track || t.title || '';
-            const tArtist = t.artist || t.artistName || '';
-            const k = `${normalizeKey(tName)}:::${normalizeKey(tArtist)}`;
-            if (tName && !usedByKey.has(k)) {
-                usedByKey.set(k, entry);
-            }
-            const uri = t.uri || (t.spotify_track_id ? `spotify:track:${t.spotify_track_id}` : '');
-            if (uri && !usedByUri.has(uri)) {
-                usedByUri.set(uri, entry);
-            }
-        });
+        draft.tracks.forEach(t => registerUsedTrackEntry(usedByKey, usedByUri, usedByTitleArtists, t, entry));
     });
 
-    return { usedByKey, usedByUri, checkedPlaylistsCount };
+    return { usedByKey, usedByUri, usedByTitleArtists, checkedPlaylistsCount };
 }
 
 function getUpcomingCuratorCycle(now = new Date()) {
@@ -8278,7 +8348,8 @@ async function loadCuratorCandidates(autoSelect = true, preserveSelected = false
     if (!activeDb || !activeDb.tracksLookup) return;
 
     await loadUsedPlaylistTracksFromSupabase();
-    const { usedByKey, usedByUri, checkedPlaylistsCount } = getUsedTracksFromSavedPlaylists(year, half);
+    const usedIndex = getUsedTracksFromSavedPlaylists(year, half);
+    const { checkedPlaylistsCount } = usedIndex;
 
     if (curatorSelectedList && autoSelect && !preserveSelected) {
         curatorSelectedList.innerHTML = '<div class="text-center text-secondary py-4"><i class="fa-solid fa-spinner fa-spin me-2"></i>Calculando candidatos de este periodo...</div>';
@@ -8359,7 +8430,7 @@ async function loadCuratorCandidates(autoSelect = true, preserveSelected = false
         }
 
         if (periodPlays > 0) {
-            const usedEntry = usedByKey.get(trackKey) || (t.uri ? usedByUri.get(t.uri) : null) || null;
+            const usedEntry = findUsedTrackEntry(usedIndex, t.name, t.artist, t.uri);
             const usedInPlaylistName = usedEntry ? usedEntry.label : '';
             const usedInType = usedEntry ? usedEntry.type : '';
             const isUsedInPlaylist = Boolean(usedEntry);
@@ -8393,7 +8464,7 @@ async function loadCuratorCandidates(autoSelect = true, preserveSelected = false
         const meta = deltaMetaMap.get(k);
         if (!meta) continue;
 
-        const usedEntry = usedByKey.get(k) || null;
+        const usedEntry = findUsedTrackEntry(usedIndex, meta.name, meta.artist, '');
         const usedInPlaylistName = usedEntry ? usedEntry.label : '';
         const usedInType = usedEntry ? usedEntry.type : '';
         const isUsedInPlaylist = Boolean(usedEntry);
@@ -9155,7 +9226,7 @@ function renderCuratorBenchList() {
         const seenMatchKeys = new Set(benchMatches.map(t => `${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`));
         const catalogMatches = [];
         const activeDb = currentSource === 'unified' ? unifiedDb : spotifyDb;
-        const { usedByKey, usedByUri } = getUsedTracksFromSavedPlaylists(curatorCurrentCycleInfo.year, curatorCurrentCycleInfo.half);
+        const usedIndex = getUsedTracksFromSavedPlaylists(curatorCurrentCycleInfo.year, curatorCurrentCycleInfo.half);
 
         if (activeDb && activeDb.tracksLookup) {
             for (const t of Object.values(activeDb.tracksLookup)) {
@@ -9164,7 +9235,7 @@ function renderCuratorBenchList() {
                 if ((t.name || '').toLowerCase().includes(query) ||
                     (t.artist || '').toLowerCase().includes(query) ||
                     (t.album || '').toLowerCase().includes(query)) {
-                    const usedEntry = usedByKey.get(k) || (t.uri ? usedByUri.get(t.uri) : null) || null;
+                    const usedEntry = findUsedTrackEntry(usedIndex, t.name, t.artist, t.uri);
                     if (excludePast && usedEntry) continue;
                     catalogMatches.push({
                         name: t.name,
