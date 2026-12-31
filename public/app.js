@@ -9140,6 +9140,7 @@ function renderCuratorBenchList() {
     let baseBench = excludePast
         ? curatorBenchTracks.filter(t => !t.isUsedInPlaylist)
         : curatorBenchTracks;
+    const unselectedBench = baseBench.filter(t => !selectedKeys.has(`${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`));
 
     let displayList = [];
     let isTop25View = false;
@@ -9187,17 +9188,17 @@ function renderCuratorBenchList() {
         displayList = [...benchMatches, ...catalogMatches];
     } else if (isUpcoming) {
         isTop25View = !curatorShowAllCandidates;
-        displayList = curatorShowAllCandidates ? baseBench : baseBench.slice(0, 25);
+        displayList = curatorShowAllCandidates ? unselectedBench : unselectedBench.slice(0, 25);
     } else {
-        displayList = baseBench.filter(t => !selectedKeys.has(`${normalizeKey(t.name)}:::${normalizeKey(t.artist)}`));
+        displayList = unselectedBench;
     }
 
     const totalEligibleCount = isUpcoming && !query && !curatorShowAllCandidates
-        ? Math.min(25, baseBench.length)
+        ? Math.min(25, unselectedBench.length)
         : displayList.length;
 
     const benchBadge = document.getElementById('curator-bench-count-badge');
-    if (benchBadge) benchBadge.textContent = isUpcoming && !query ? `${displayList.length}/${baseBench.length}` : displayList.length;
+    if (benchBadge) benchBadge.textContent = isUpcoming && !query ? `${displayList.length}/${unselectedBench.length}` : displayList.length;
     if (curatorBenchNum) curatorBenchNum.textContent = totalEligibleCount;
 
     if (displayList.length === 0) {
@@ -9211,8 +9212,8 @@ function renderCuratorBenchList() {
         return;
     }
 
-    const cutIndex = Math.min(targetCount, baseBench.length) - 1;
-    const cutPlays = baseBench[cutIndex]?.plays || 0;
+    const cutIndex = Math.min(targetCount, unselectedBench.length) - 1;
+    const cutPlays = unselectedBench[cutIndex]?.plays || 0;
 
     let html = '';
     const renderItems = query ? displayList.slice(0, 100) : displayList.slice(0, 120);
@@ -9284,11 +9285,11 @@ function renderCuratorBenchList() {
         }
     });
 
-    if (isUpcoming && !query && baseBench.length > 25) {
+    if (isUpcoming && !query && unselectedBench.length > 25) {
         html += `
             <div class="text-center pt-2 pb-1">
                 <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 text-secondary" style="font-size: 0.72rem;" onclick="toggleCuratorShowAllCandidates()">
-                    ${isTop25View ? `Ver todas las candidatas (+${baseBench.length - 25})` : `Volver al Top 25`}
+                    ${isTop25View ? `Ver todas las candidatas (+${unselectedBench.length - 25})` : `Volver al Top 25`}
                 </button>
             </div>
         `;
