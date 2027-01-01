@@ -268,7 +268,7 @@
                             <div class="apple-violet-gradient display-6 mb-0 d-flex align-items-center" id="home-bento-total-plays" style="font-size: 2.1rem; min-height: 48px;">
                                 <div class="apple-skeleton-shimmer" style="width: 130px; height: 34px; border-radius: 8px;"></div>
                             </div>
-                            <small class="text-secondary d-block mb-3" style="font-size: 0.74rem;">Reproducciones totales unificadas (2019 — 2026)</small>
+                            <small class="text-secondary d-block mb-3" style="font-size: 0.74rem;">Streams totales unificados</small>
                         </div>
                         <div class="d-flex flex-column gap-2 pt-2 border-top border-secondary border-opacity-15">
                             <div class="d-flex align-items-center justify-content-between" style="font-size: 0.75rem;">
@@ -382,7 +382,7 @@
             <!-- VISTA 2: TOPS & CATÁLOGO (ESTILO LAST.FM)      -->
             <!-- ============================================== -->
             <div id="section-catalog" class="dashboard-section d-none">
-                <!-- Last.fm Secondary Navigation (Temas, Artistas, Álbumes, Scrobbles) -->
+                <!-- Last.fm Secondary Navigation (Temas, Artistas, Álbumes, Streams) -->
                 <div class="lastfm-secondary-nav" id="content-type-tabs">
                     <button type="button" class="lastfm-nav-tab active" data-type="tracks">
                         <i class="fa-solid fa-music"></i> Temas
@@ -394,7 +394,7 @@
                         <i class="fa-solid fa-compact-disc"></i> Álbumes
                     </button>
                     <button type="button" class="lastfm-nav-tab" data-type="recent">
-                        <i class="fa-solid fa-clock-rotate-left"></i> Scrobbles
+                        <i class="fa-solid fa-clock-rotate-left"></i> Streams
                     </button>
                 </div>
 
@@ -406,14 +406,14 @@
                         <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
                             <!-- Metricas Rápidas Estilo Last.fm -->
                             <div id="stat-strip" class="d-flex align-items-baseline flex-wrap">
-                                <div title="Total de scrobblings reales registrados">
-                                    <span class="text-secondary text-uppercase fw-bold d-block" style="font-size: 0.68rem; letter-spacing: 0.08em; margin-bottom: 2px;">SCROBBLINGS</span>
-                                    <span class="text-white fw-bolder fs-3" id="strip-playcount">70,050</span>
+                                <div title="Total de streams reales registrados">
+                                    <span class="text-secondary text-uppercase fw-bold d-block" style="font-size: 0.68rem; letter-spacing: 0.08em; margin-bottom: 2px;">STREAMS</span>
+                                    <span class="text-white fw-bolder fs-3" id="strip-playcount">70,272</span>
                                 </div>
                                 <div id="strip-hours-wrapper" title="Haz clic en el tiempo total para alternar entre horas y minutos">
                                     <span class="text-secondary text-uppercase fw-bold d-block" style="font-size: 0.68rem; letter-spacing: 0.08em; margin-bottom: 2px;">TIEMPO TOTAL</span>
-                                    <button type="button" id="strip-time-toggle" class="btn p-0 border-0 bg-transparent text-white fw-bolder fs-3" aria-label="Tiempo total: 3.538 horas. Haz clic para ver minutos" aria-pressed="false">
-                                        <span id="strip-hours">3,538</span> <small id="strip-hours-unit" class="text-secondary" style="font-size: 0.85rem;">h</small>
+                                    <button type="button" id="strip-time-toggle" class="btn p-0 border-0 bg-transparent text-white fw-bolder fs-3" aria-label="Tiempo total: 3.608 horas. Haz clic para ver minutos" aria-pressed="false">
+                                        <span id="strip-hours">3,608</span> <small id="strip-hours-unit" class="text-secondary" style="font-size: 0.85rem;">h</small>
                                     </button>
                                 </div>
                                 <div class="d-none d-sm-block" title="Total de artistas únicos reales">
@@ -424,8 +424,8 @@
                                     <span class="text-secondary text-uppercase fw-bold d-block" style="font-size: 0.68rem; letter-spacing: 0.08em; margin-bottom: 2px;">ÁLBUMES</span>
                                     <span class="text-white fw-bolder fs-3" id="strip-albums">3,847</span>
                                 </div>
-                                <div id="strip-daily-avg-wrapper" title="Promedio de canciones por día en este periodo">
-                                    <span class="text-secondary text-uppercase fw-bold d-block" style="font-size: 0.68rem; letter-spacing: 0.08em; margin-bottom: 2px;">CANCIONES / DÍA</span>
+                                <div id="strip-daily-avg-wrapper" title="Promedio de streams por día en este periodo">
+                                    <span class="text-secondary text-uppercase fw-bold d-block" style="font-size: 0.68rem; letter-spacing: 0.08em; margin-bottom: 2px;">STREAMS / DÍA</span>
                                     <span class="text-white fw-bolder fs-3" id="strip-daily-avg">—</span>
                                 </div>
                             </div>
@@ -1005,7 +1005,7 @@
                         <i class="fa-solid fa-sliders text-info fs-5"></i>
                         <div>
                             <div class="fw-semibold">Ajustes de Streams (Era Tidal)</div>
-                            <small class="text-secondary d-block" style="font-size: 0.73rem;">Modificar reproducciones personalizadas</small>
+                            <small class="text-secondary d-block" style="font-size: 0.73rem;">Modificar streams personalizados</small>
                         </div>
                     </button>
 
@@ -1322,7 +1322,7 @@
 
                     <h4 id="milestone-artist-name" class="fw-bold mb-1 text-white">Artista</h4>
                     <div class="text-secondary small mb-3">
-                        Acaba de superar las <strong id="milestone-plays-count" class="text-warning">100</strong> reproducciones en tu biblioteca
+                        Acaba de superar los <strong id="milestone-plays-count" class="text-warning">100</strong> streams en tu biblioteca
                     </div>
 
                     <div class="p-3 rounded-3 mb-3 text-start" style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); font-size: 0.8rem;">
@@ -1761,7 +1761,7 @@
                         <i class="fa-solid fa-sliders text-info fs-5"></i>
                         <div>
                             <h6 class="modal-title fw-bold mb-0 text-white" style="font-size: 0.92rem;">Gestor de Streams (Tidal / Personalizados)</h6>
-                            <small class="text-secondary" style="font-size: 0.68rem;">Visualiza, edita o añade reproducciones recuperadas de cualquier pista o artista</small>
+                            <small class="text-secondary" style="font-size: 0.68rem;">Visualiza, edita o añade streams recuperados de cualquier pista o artista</small>
                         </div>
                     </div>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
@@ -1839,7 +1839,7 @@
                         <input type="text" id="new-override-artist" class="form-control form-control-sm bg-dark border-secondary border-opacity-25 text-white" placeholder="Ej: Trivium" autocomplete="off">
                     </div>
                     <div class="mb-2.5">
-                        <label class="filter-label">Reproducciones a Añadir (+)</label>
+                        <label class="filter-label">Streams a Añadir (+)</label>
                         <input type="number" id="new-override-plays" class="form-control form-control-sm bg-dark border-secondary border-opacity-25 text-white" min="1" placeholder="Ej: 35" onfocus="this.select()">
                     </div>
                     <div class="mb-2.5">

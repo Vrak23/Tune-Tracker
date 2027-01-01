@@ -956,36 +956,12 @@ function getCustomStreamOverrides() {
         const raw = localStorage.getItem('spoti_stream_overrides');
         if (raw) {
             const parsed = JSON.parse(raw);
-            // Limpieza estricta de artistas removidos de la Era Tidal por solicitud del usuario
-            let cleaned = false;
-            const blacklist = ['trivium', 'lifecycles', 'death', 'michaeljackson'];
-            if (parsed.artists) {
-                Object.keys(parsed.artists).forEach(ak => {
-                    const normAk = normalizeKey(ak);
-                    if (blacklist.includes(normAk)) {
-                        delete parsed.artists[ak];
-                        cleaned = true;
-                    }
-                });
+            if (parsed && typeof parsed === 'object') {
+                return {
+                    tracks: parsed.tracks && typeof parsed.tracks === 'object' ? parsed.tracks : {},
+                    artists: parsed.artists && typeof parsed.artists === 'object' ? parsed.artists : {}
+                };
             }
-            if (parsed.tracks) {
-                Object.keys(parsed.tracks).forEach(tk => {
-                    const normTk = normalizeKey(tk);
-                    if (blacklist.some(b => normTk.includes(b))) {
-                        delete parsed.tracks[tk];
-                        cleaned = true;
-                    }
-                });
-            }
-            if (cleaned) {
-                localStorage.setItem('spoti_stream_overrides', JSON.stringify(parsed));
-                if (typeof saveProfileState === 'function') {
-                    const st = getProfileState();
-                    st.streamOverrides = parsed;
-                    saveProfileState();
-                }
-            }
-            return parsed;
         }
     } catch (e) {
         console.warn('Error reading spoti_stream_overrides:', e);
@@ -1008,13 +984,19 @@ function saveCustomStreamOverridesToStorage(overrides, skipCloudPush = false) {
 
 function getCustomOverrideDeltaPlays(yearFilter = null) {
     if (!tidalEstimates || !rawDefaultTidalEstimates) return 0;
+    if (window.TuneTrackerStats?.computeTidalTotals) {
+        const opts = yearFilter ? { year: String(yearFilter) } : {};
+        const curTotals = window.TuneTrackerStats.computeTidalTotals(tidalEstimates, opts);
+        const defTotals = window.TuneTrackerStats.computeTidalTotals(rawDefaultTidalEstimates, opts);
+        return (curTotals.streams || 0) - (defTotals.streams || 0);
+    }
     let curSum = 0;
     let defSum = 0;
     Object.values(tidalEstimates.tracks || {}).forEach(t => {
-        curSum += yearFilter ? (t.years?.[yearFilter] || 0) : (t.plays || 0);
+        curSum += yearFilter ? (t.years?.[yearFilter] || 0) : (t.streams ?? t.plays ?? 0);
     });
     Object.values(rawDefaultTidalEstimates.tracks || {}).forEach(t => {
-        defSum += yearFilter ? (t.years?.[yearFilter] || 0) : (t.plays || 0);
+        defSum += yearFilter ? (t.years?.[yearFilter] || 0) : (t.streams ?? t.plays ?? 0);
     });
     return curSum - defSum;
 }
@@ -1028,28 +1010,33 @@ function applyCustomOverridesToTidal() {
         }
     }
     if (!isAppOwner()) {
-        tidalEstimates = { period: 'Sin Era Tidal', totalPlays: 0, tracks: {}, artists: {} };
+        tidalEstimates = { period: 'Sin Era Tidal', totalPlays: 0, totalStreams: 0, months: {}, tracks: {}, artists: {} };
+        return;
+    }
+    const overrides = getCustomStreamOverrides();
+    if (window.TuneTrackerStats?.mergeTidalWithOverrides) {
+        tidalEstimates = window.TuneTrackerStats.mergeTidalWithOverrides(rawDefaultTidalEstimates, overrides);
         return;
     }
     tidalEstimates = JSON.parse(JSON.stringify(rawDefaultTidalEstimates));
-    const overrides = getCustomStreamOverrides();
 
-    // 1. Tracks overrides
+    // Fallback si TuneTrackerStats aún no está disponible
     if (overrides.tracks) {
         tidalEstimates.tracks = tidalEstimates.tracks || {};
         Object.entries(overrides.tracks).forEach(([k, ovr]) => {
-            const plays = Math.max(0, parseInt(ovr.plays, 10) || 0);
+            const streams = Math.max(0, parseInt(ovr.streams ?? ovr.plays, 10) || 0);
             if (ovr.deleted) {
                 delete tidalEstimates.tracks[k];
             } else {
                 const existing = tidalEstimates.tracks[k] || {};
-                const y25 = ovr.years?.['2025'] !== undefined ? ovr.years['2025'] : Math.round(plays * 0.35);
-                const y26 = ovr.years?.['2026'] !== undefined ? ovr.years['2026'] : (plays - y25);
+                const y25 = ovr.years?.['2025'] !== undefined ? ovr.years['2025'] : Math.round(streams * 0.35);
+                const y26 = ovr.years?.['2026'] !== undefined ? ovr.years['2026'] : (streams - y25);
                 tidalEstimates.tracks[k] = {
                     name: ovr.name || existing.name || '',
                     artist: ovr.artist || existing.artist || '',
                     album: ovr.album || existing.album || '',
-                    plays: plays,
+                    streams,
+                    plays: streams,
                     years: { "2025": y25, "2026": y26 },
                     months: ovr.months || existing.months || {}
                 };
@@ -1057,20 +1044,19 @@ function applyCustomOverridesToTidal() {
         });
     }
 
-    // 2. Artists overrides
     if (overrides.artists) {
         tidalEstimates.artists = tidalEstimates.artists || {};
         Object.entries(overrides.artists).forEach(([k, ovr]) => {
-            const plays = Math.max(0, parseInt(ovr.plays, 10) || 0);
+            const streams = Math.max(0, parseInt(ovr.streams ?? ovr.plays, 10) || 0);
             if (ovr.deleted) {
                 delete tidalEstimates.artists[k];
             } else {
                 const matchedKey = Object.keys(tidalEstimates.artists).find(ak => normalizeKey(ak) === normalizeKey(k)) || ovr.name || k;
-                const existing = tidalEstimates.artists[matchedKey] || {};
-                const y25 = ovr.years?.['2025'] !== undefined ? ovr.years['2025'] : Math.round(plays * 0.35);
-                const y26 = ovr.years?.['2026'] !== undefined ? ovr.years['2026'] : (plays - y25);
+                const y25 = ovr.years?.['2025'] !== undefined ? ovr.years['2025'] : Math.round(streams * 0.35);
+                const y26 = ovr.years?.['2026'] !== undefined ? ovr.years['2026'] : (streams - y25);
                 tidalEstimates.artists[matchedKey] = {
-                    plays: plays,
+                    streams,
+                    plays: streams,
                     years: { "2025": y25, "2026": y26 }
                 };
             }
@@ -2476,13 +2462,17 @@ async function fetchLastFmDelta(force = false) {
                 });
             }
 
-            const baseCutoffUTS = Math.floor(new Date('2026-12-01T11:21:34Z').getTime() / 1000);
+            const dbCutoffIso = window.TuneTrackerStats?.getDbCutoffIso?.(unifiedDb) || '2026-12-01T11:18:00.000Z';
+            const parsedBaseCutoff = Math.floor(Date.parse(dbCutoffIso) / 1000);
+            const baseCutoffUTS = Number.isFinite(parsedBaseCutoff) && parsedBaseCutoff > 0
+                ? parsedBaseCutoff
+                : Math.floor(new Date('2026-12-01T11:18:00.000Z').getTime() / 1000);
             const doFullSync = !hasSyncedFullDeltaThisSession || maxUTS <= 0;
             const cutoffUTS = doFullSync ? baseCutoffUTS : Math.max(baseCutoffUTS, maxUTS - 3600);
             await triggerSpotifySync(force);
             const fromIso = new Date(cutoffUTS * 1000).toISOString();
             const listens = doFullSync
-                ? await fetchSupabaseListensSince(fromIso, 10)
+                ? await fetchSupabaseListensSince(fromIso, 30)
                 : await fetchSupabaseListens({ fromIso, limit: 1000 });
             const newTracks = listensToLastFmTracks(listens);
 
@@ -3213,19 +3203,21 @@ function renderCatalogActivityChart(periodRange, db) {
             liveTracks: lastFmRecentDelta,
             source: normalizedSrc,
             range: periodRange || 'overall',
+            tidalEstimates: isAppOwner() ? tidalEstimates : null,
+            isOwner: isAppOwner(),
             overrideDeltaFn: typeof getCustomOverrideDeltaPlays === 'function' ? getCustomOverrideDeltaPlays : null,
             cachedDailyMap,
             now
         })
-        : { title: 'Histórico', totalPlays: 0, dataPoints: [] };
+        : { title: 'Histórico', totalPlays: 0, totalStreams: 0, dataPoints: [] };
 
     const periodTitle = built.title;
     const dataPoints = built.dataPoints || [];
-    const totalPlays = built.totalPlays || 0;
+    const totalPlays = built.totalStreams ?? built.totalPlays ?? 0;
     const isOverallLevel = (periodRange || 'overall') === 'overall';
     const isDayLevel = dataPoints.some(pt => pt.label && pt.label.startsWith('Día '));
     const listMaxHeight = isDayLevel ? '195px' : '280px';
-    const getMetric = pt => (isOverallLevel ? (Number(pt.minutes) || 0) : (Number(pt.plays) || 0));
+    const getMetric = pt => (isOverallLevel ? (Number(pt.minutes) || 0) : (Number(pt.streams ?? pt.plays) || 0));
     const maxMetric = Math.max(1, ...dataPoints.map(getMetric));
     const totalMinutes = isOverallLevel ? dataPoints.reduce((acc, pt) => acc + (Number(pt.minutes) || 0), 0) : 0;
     const formatCompactMinutes = (val) => {
@@ -3253,12 +3245,13 @@ function renderCatalogActivityChart(periodRange, db) {
                     const metric = getMetric(pt);
                     const pct = Math.min(100, Math.max(metric > 0 ? 3 : 0, Math.round((metric / maxMetric) * 100)));
                     const clickAttr = pt.filterKey ? `onclick="selectLastFmDatePreset('${pt.filterKey}')" style="cursor: pointer;"` : '';
+                    const ptStreams = Number(pt.streams ?? pt.plays) || 0;
                     const rowTitle = isOverallLevel
-                        ? `${pt.fullLabel}: ${metric.toLocaleString('es-ES')} min (${formatNumber(pt.plays)} streams)`
-                        : `${pt.fullLabel}: ${formatNumber(pt.plays)} streams`;
+                        ? `${pt.fullLabel}: ${metric.toLocaleString('es-ES')} min (${formatNumber(ptStreams)} streams)`
+                        : `${pt.fullLabel}: ${formatNumber(ptStreams)} streams`;
                     const rowValue = isOverallLevel
                         ? formatCompactMinutes(metric)
-                        : formatNumber(pt.plays);
+                        : formatNumber(ptStreams);
                     return `
                         <div class="lastfm-h-bar-row" ${clickAttr} title="${rowTitle}">
                             <span class="lastfm-h-bar-label ${pt.isActive ? 'is-active' : ''}">${pt.label}</span>
@@ -3304,7 +3297,7 @@ function updateStatStrip() {
 
         if (stripPlaycount) {
             stripPlaycount.textContent = playsExact.toLocaleString('es-ES');
-            stripPlaycount.title = `${playsExact.toLocaleString('es-ES')} scrobblings reales registrados${periodDesc ? ' (' + periodDesc + ')' : ''}`;
+            stripPlaycount.title = `${playsExact.toLocaleString('es-ES')} streams reales registrados${periodDesc ? ' (' + periodDesc + ')' : ''}`;
         }
         renderStripTimeValue();
         if (stripHoursWrapper) {
@@ -3325,7 +3318,7 @@ function updateStatStrip() {
                 ? avgNum.toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
                 : '0';
             stripDailyAvg.textContent = formattedAvg;
-            const avgTooltip = `Promedio de ${formattedAvg} canciones por día (${playsExact.toLocaleString('es-ES')} reproducciones en ${safeDays.toLocaleString('es-ES')} ${safeDays === 1 ? 'día' : 'días'}${periodDesc ? ' · ' + periodDesc : ''})`;
+            const avgTooltip = `Promedio de ${formattedAvg} streams por día (${playsExact.toLocaleString('es-ES')} streams en ${safeDays.toLocaleString('es-ES')} ${safeDays === 1 ? 'día' : 'días'}${periodDesc ? ' · ' + periodDesc : ''})`;
             stripDailyAvg.title = avgTooltip;
             if (stripDailyAvgWrapper) stripDailyAvgWrapper.title = avgTooltip;
         }
@@ -4441,7 +4434,7 @@ async function recordLiveSpotifyScrobble(trackPayload) {
     if (!isAppOwner()) return null;
     if (!trackPayload || !trackPayload.track_name || !trackPayload.artist_name) return null;
     try {
-        const res = await fetch('/api/spotify-scrobble', {
+        const res = await fetch('/api/spotify-stream', {
             method: 'POST',
             cache: 'no-store',
             headers: { 'Content-Type': 'application/json' },
@@ -4461,10 +4454,11 @@ async function recordLiveSpotifyScrobble(trackPayload) {
         }
         return data;
     } catch (e) {
-        console.warn('No se pudo registrar scrobble en vivo:', e);
+        console.warn('No se pudo registrar stream en vivo:', e);
         return null;
     }
 }
+window.recordLiveSpotifyStream = recordLiveSpotifyScrobble;
 
 async function fetchCurrentlyPlaying() {
     if (!navigator.onLine) return;
@@ -4741,7 +4735,7 @@ async function fetchLastFmGlobalStats(options = {}) {
 
         if (updateProfileUI) {
             applyUserProfileIdentityToUI();
-            if (drawerUserFollowers) drawerUserFollowers.textContent = `${formatNumber(dedupedTracks.length)} reproducciones sincronizadas`;
+            if (drawerUserFollowers) drawerUserFollowers.textContent = `${formatNumber(dedupedTracks.length)} streams sincronizados`;
         }
         renderYearsFilter(2021, 1);
     } catch (e) {
@@ -4864,32 +4858,45 @@ function getStaticItemBasePlays(type, name, artist, baseItem = null, periodRange
         }
     }
 
-    // 3. Sumar Tidal / Ajustes manuales
+    // 3. Sumar Tidal / Ajustes manuales (coherente con stats-engine en todos los periodos)
     let tidalContribution = 0;
-    if (currentSource === 'unified' && isAppOwner() && tidalEstimates) {
-        if (type === 'track') {
-            const trackEntry = tidalEstimates.tracks?.[normN + ':::' + normA] || tidalEstimates.tracks?.[normN + ':::'] || Object.entries(tidalEstimates.tracks || {}).find(([k]) => k.startsWith(normN + ':::'))?.[1];
-            if (trackEntry) {
-                if (!periodRange || periodRange === 'overall') {
-                    tidalContribution = trackEntry.plays || 0;
-                } else if (periodRange.startsWith('year-')) {
-                    tidalContribution = trackEntry.years?.[periodRange.replace('year-', '')] || 0;
-                } else if (periodRange.startsWith('month-2025-')) {
-                    const ym = periodRange.replace('month-', '');
-                    const [cy, cm] = ym.split('-');
-                    const paddedYm = `${cy}-${String(cm).padStart(2, '0')}`;
-                    tidalContribution = trackEntry.months?.[paddedYm] || 0;
-                }
+    const allowTidalForPeriod = currentSource === 'unified' && isAppOwner() && tidalEstimates && periodRange !== 'era-spotify';
+    if (allowTidalForPeriod) {
+        let scopeOpts = {};
+        let inScope = true;
+        if (!periodRange || periodRange === 'overall' || periodRange === 'era-tidal' || periodRange === 'era-live') {
+            scopeOpts = {};
+        } else if (periodRange.startsWith('year-')) {
+            scopeOpts = { year: periodRange.replace('year-', '') };
+        } else if (periodRange.startsWith('month-')) {
+            const ymRaw = periodRange.replace('month-', '');
+            const [cy, cm] = ymRaw.split('-');
+            scopeOpts = { ym: `${cy}-${String(cm).padStart(2, '0')}` };
+        } else if (periodRange === 'current-month') {
+            const now = new Date();
+            scopeOpts = { ym: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}` };
+        } else if (periodRange === 'last-month' || periodRange === '1month') {
+            const lm = getLastMonthInfo();
+            scopeOpts = { ym: lm.ym };
+        } else if (periodRange === 'last-6-months' || periodRange === '6month') {
+            const { fromD, toD } = getLast6MonthsRange();
+            scopeOpts = { fromYM: fromD.slice(0, 7), toYM: toD.slice(0, 7) };
+        } else if (periodRange.startsWith('dates_')) {
+            const [fromD, toD] = periodRange.replace('dates_', '').split('_to_');
+            if (fromD && toD) {
+                scopeOpts = { fromYM: fromD.slice(0, 7), toYM: toD.slice(0, 7) };
+            } else {
+                inScope = false;
             }
-        } else if (type === 'artist') {
-            const artKey = Object.keys(tidalEstimates.artists || {}).find(k => normalizeKey(k) === normN || normalizeKey(k).includes(normN) || normN.includes(normalizeKey(k)));
-            if (artKey && tidalEstimates.artists[artKey]) {
-                const artEntry = tidalEstimates.artists[artKey];
-                if (!periodRange || periodRange === 'overall') {
-                    tidalContribution = artEntry.plays || 0;
-                } else if (periodRange.startsWith('year-')) {
-                    tidalContribution = artEntry.years?.[periodRange.replace('year-', '')] || 0;
-                }
+        } else {
+            inScope = false;
+        }
+
+        if (inScope && window.TuneTrackerStats) {
+            if (type === 'track' && typeof window.TuneTrackerStats.getTidalTrackStreams === 'function') {
+                tidalContribution = window.TuneTrackerStats.getTidalTrackStreams(tidalEstimates, name, artist, scopeOpts);
+            } else if (type === 'artist' && typeof window.TuneTrackerStats.getTidalArtistStreams === 'function') {
+                tidalContribution = window.TuneTrackerStats.getTidalArtistStreams(tidalEstimates, name || artist, scopeOpts);
             }
         }
     }
@@ -5135,7 +5142,7 @@ async function loadStats(silent = false) {
 
         const combinedRecent = dedupeScrobbleList([...liveNow, ...liveHistory, ...staticRecent], 60);
         if (combinedRecent.length === 0) {
-            statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron reproducciones registradas.</div>';
+            statsList.innerHTML = '<div class="text-center text-secondary py-5">No se encontraron streams registrados.</div>';
             return;
         }
 
@@ -5537,7 +5544,7 @@ function renderAlbums(albums) {
 function renderRecent(tracks) {
     statsList.innerHTML = '';
     if (!tracks || tracks.length === 0) {
-        statsList.innerHTML = '<div class="text-center text-muted py-5"><i class="fa-solid fa-clock-rotate-left fa-2x mb-3 d-block opacity-50"></i>No hay scrobbles recientes</div>';
+        statsList.innerHTML = '<div class="text-center text-muted py-5"><i class="fa-solid fa-clock-rotate-left fa-2x mb-3 d-block opacity-50"></i>No hay streams recientes</div>';
         return;
     }
     // Salvaguarda: garantizar orden cronológico inverso estricto (más reciente primero arriba de todo)
@@ -5946,7 +5953,7 @@ async function showItemStats(type, name, artist, isBack = false) {
                     ${sortedMonths.map(([mKey, count]) => {
                         const [y, m] = mKey.split('-');
                         const mLabel = `${MONTH_SHORT_NAMES[parseInt(m, 10) - 1]} ${y}`;
-                        return `<span class="badge border border-secondary border-opacity-20 text-white" style="background-color: rgba(168, 85, 247, 0.15); font-size: 0.72rem;"><strong class="text-info">${mLabel}:</strong> ${count} reps</span>`;
+                        return `<span class="badge border border-secondary border-opacity-20 text-white" style="background-color: rgba(168, 85, 247, 0.15); font-size: 0.72rem;"><strong class="text-info">${mLabel}:</strong> ${count} streams</span>`;
                     }).join('')}
                 </div>
             </div>
@@ -5987,7 +5994,7 @@ async function showItemStats(type, name, artist, isBack = false) {
                                 <span class="text-white">${t.name}</span>
                                 ${(currentSource === 'unified' && t.gap > 0) ? `<span class="badge border border-info border-opacity-30 text-info ms-1" style="font-size: 0.58rem; padding: 1px 4px;">+${formatNumber(t.gap)}</span>` : ''}
                             </span>
-                            <span class="badge bg-secondary bg-opacity-25 text-white flex-shrink-0">${formatNumber(t.plays)} reps</span>
+                            <span class="badge bg-secondary bg-opacity-25 text-white flex-shrink-0">${formatNumber(t.plays)} streams</span>
                         </div>
                     `).join('')}
                 </div>
@@ -6040,7 +6047,7 @@ async function showItemStats(type, name, artist, isBack = false) {
                                     <span class="text-white">${t.name}</span>
                                     ${(currentSource === 'unified' && t.gap > 0) ? `<span class="badge border border-info border-opacity-30 text-info ms-1" style="font-size: 0.58rem; padding: 1px 4px;">+${formatNumber(t.gap)}</span>` : ''}
                                 </span>
-                                <span class="badge bg-secondary bg-opacity-25 text-white flex-shrink-0">${formatNumber(t.plays)} reps</span>
+                                <span class="badge bg-secondary bg-opacity-25 text-white flex-shrink-0">${formatNumber(t.plays)} streams</span>
                             </div>
                         `).join('')}
                     </div>
@@ -6057,7 +6064,7 @@ async function showItemStats(type, name, artist, isBack = false) {
             <div class="overflow-hidden flex-grow-1" style="min-width: 0;">
                 <div class="d-flex align-items-center gap-1.5 mb-0.5">
                     <h6 class="fw-bold mb-0 text-white text-truncate" style="font-size: 0.95rem;" title="${name}">${name}</h6>
-                    ${(isTidalEstimatedItem && isAppOwner()) ? `<span class="badge border border-info border-opacity-40 text-info flex-shrink-0" style="background-color: rgba(6, 182, 212, 0.15); font-size: 0.62rem; padding: 2px 6px;" title="Incluye +${formatNumber(tidalContributionPlays)} reproducciones recuperadas de la Era Tidal (Ago 2025 - Jul 2026)"><i class="fa-solid fa-water me-1"></i>≈ Tidal (+${formatNumber(tidalContributionPlays)})</span>` : ''}
+                    ${(isTidalEstimatedItem && isAppOwner()) ? `<span class="badge border border-info border-opacity-40 text-info flex-shrink-0" style="background-color: rgba(6, 182, 212, 0.15); font-size: 0.62rem; padding: 2px 6px;" title="Incluye +${formatNumber(tidalContributionPlays)} streams recuperados de la Era Tidal (Ago 2025 - Jul 2026)"><i class="fa-solid fa-water me-1"></i>≈ Tidal (+${formatNumber(tidalContributionPlays)})</span>` : ''}
                 </div>
                 <small class="text-secondary text-truncate d-block" style="font-size: 0.76rem;">${artist || (type === 'artist' ? 'Artista' : '')}</small>
                 ${data.album && data.album !== name ? `<small class="text-muted text-truncate d-block" style="font-size: 0.68rem;"><i class="fa-solid fa-compact-disc me-1"></i>${data.album}</small>` : ''}
@@ -6074,7 +6081,7 @@ async function showItemStats(type, name, artist, isBack = false) {
             <div class="d-flex align-items-center gap-2 p-2 px-2.5 mb-2.5 rounded border border-info border-opacity-25" style="background-color: rgba(6, 182, 212, 0.08); font-size: 0.74rem;">
                 <i class="fa-solid fa-sparkles text-info fs-6 flex-shrink-0"></i>
                 <div class="overflow-hidden">
-                    <strong class="text-white">+${formatNumber(data.gap)} reproducciones adicionales</strong>
+                    <strong class="text-white">+${formatNumber(data.gap)} streams adicionales</strong>
                     <span class="text-secondary d-block" style="font-size: 0.68rem;">Escuchadas en YouTube / otras plataformas (vía Last.fm) y sumadas al historial.</span>
                 </div>
             </div>
@@ -6093,7 +6100,7 @@ async function showItemStats(type, name, artist, isBack = false) {
                      onclick="const isExact = this.dataset.exact === '1'; this.dataset.exact = isExact ? '0' : '1'; const valEl = this.querySelector('.js-modal-plays-val'); if (valEl) valEl.textContent = isExact ? this.dataset.short : this.dataset.full;"
                      onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }"
                      style="background-color: rgba(168, 85, 247, 0.1); border: 1px solid rgba(168, 85, 247, 0.25); cursor: pointer; user-select: none; transition: background-color 0.15s ease;">
-                    <small class="text-secondary d-block" style="font-size: 0.66rem;">Reproducciones</small>
+                    <small class="text-secondary d-block" style="font-size: 0.66rem;">Streams</small>
                     <strong class="text-white fs-6 js-modal-plays-val">${formatNumber(totalPlays)}</strong>
                 </div>
             </div>
@@ -6720,7 +6727,7 @@ async function openRecordsModal() {
                     <div class="d-flex align-items-center gap-2 mb-1 text-info fw-semibold" style="font-size: 0.76rem;">
                         <i class="fa-solid fa-fire"></i> Artista Más Maratoneado
                     </div>
-                    <div class="h6 fw-bold text-white mb-0">${rec.marathonArtist.artist} (${rec.marathonArtist.count} reproducciones)</div>
+                    <div class="h6 fw-bold text-white mb-0">${rec.marathonArtist.artist} (${rec.marathonArtist.count} streams)</div>
                     <div class="text-secondary" style="font-size: 0.76rem;">Escuchado intensamente en una sola jornada el <strong>${marathonDate}</strong>.</div>
                 </div>
             </div>
@@ -6878,7 +6885,7 @@ function sendPushMilestoneNotification(artistName, milestone) {
 
     const title = `🎉 ¡Hito Alcanzado en Spotify Tracker!`;
     const options = {
-        body: `¡${artistName} acaba de superar las ${milestone} reproducciones en tu biblioteca!`,
+        body: `¡${artistName} acaba de superar los ${milestone} streams en tu biblioteca!`,
         icon: '/logo.png',
         badge: '/logo.png',
         tag: `milestone-${normalizeKey(artistName)}-${milestone}`,
@@ -6914,13 +6921,13 @@ async function showArtistMilestoneCelebration(data) {
 
     if (congratsEl) {
         if (milestone >= 1000) {
-            congratsEl.innerHTML = `<strong>¡Hito Legendario!</strong> ${name} ha sobrepasado las <strong>${formatNumber(milestone)} reproducciones</strong>. Es uno de los pilares de tu historia musical.`;
+            congratsEl.innerHTML = `<strong>¡Hito Legendario!</strong> ${name} ha sobrepasado los <strong>${formatNumber(milestone)} streams</strong>. Es uno de los pilares de tu historia musical.`;
         } else if (milestone >= 500) {
             congratsEl.innerHTML = `<strong>¡Medio Millar de Escuchas!</strong> Superar los <strong>${milestone} streams</strong> sitúa a ${name} en el podio más alto de tu biblioteca.`;
         } else if (milestone >= 200) {
             congratsEl.innerHTML = `<strong>¡Doble Centenar!</strong> ${name} acumula más de <strong>${milestone} streams</strong> demostrando una fidelidad continua en tus listas.`;
         } else {
-            congratsEl.innerHTML = `<strong>¡Bienvenido al Club de los 100!</strong> ${name} acaba de superar sus primeras <strong>100 reproducciones</strong> oficiales en tu cuenta.`;
+            congratsEl.innerHTML = `<strong>¡Bienvenido al Club de los 100!</strong> ${name} acaba de superar sus primeros <strong>100 streams</strong> oficiales en tu cuenta.`;
         }
     }
 
@@ -7079,7 +7086,7 @@ function renderTrophiesMilestonesTab(db) {
     if (achieved.length === 0) {
         achievedContainer.innerHTML = `
             <div class="text-center py-4 text-secondary" style="font-size: 0.78rem;">
-                Aún no tienes artistas con 100 o más reproducciones registradas.
+                Aún no tienes artistas con 100 o más streams registrados.
             </div>
         `;
     } else {
@@ -7095,7 +7102,7 @@ function renderTrophiesMilestonesTab(db) {
                     <img id="${imgId}" src="${cover}" class="rounded-circle flex-shrink-0" style="width: 34px; height: 34px; object-fit: cover;" onerror="safeAvatarError(this)">
                     <div class="overflow-hidden flex-grow-1 cursor-pointer" onclick="showItemStats('artist', '${safeName}', '')" title="Ver estadísticas">
                         <div class="fw-bold text-white text-truncate" style="font-size: 0.78rem;">${a.name}</div>
-                        <small class="text-secondary" style="font-size: 0.68rem;">${formatNumber(a.effectivePlays)} reproducciones totales</small>
+                        <small class="text-secondary" style="font-size: 0.68rem;">${formatNumber(a.effectivePlays)} streams totales</small>
                     </div>
                     <span class="badge border border-warning border-opacity-30 text-warning px-2 py-1 flex-shrink-0" style="background: rgba(234, 179, 8, 0.12); font-size: 0.7rem;">
                         +${formatNumber(milestone)}
@@ -7177,7 +7184,7 @@ async function renderTrophiesBadgesTab(db) {
         {
             icon: 'fa-solid fa-crown text-warning',
             title: 'Devoción Absoluta',
-            desc: 'Superar 1,000 reproducciones con un mismo artista',
+            desc: 'Superar 1,000 streams con un mismo artista',
             achieved: topArtistPlays >= 1000,
             progress: `${formatNumber(topArtistPlays)} / 1,000`,
             pct: Math.min(100, Math.round((topArtistPlays / 1000) * 100))
@@ -7185,7 +7192,7 @@ async function renderTrophiesBadgesTab(db) {
         {
             icon: 'fa-solid fa-certificate text-success',
             title: 'Club Centenario',
-            desc: 'Tener al menos 10 artistas con +100 reproducciones',
+            desc: 'Tener al menos 10 artistas con +100 streams',
             achieved: artistsOver100Count >= 10,
             progress: `${artistsOver100Count} / 10 artistas`,
             pct: Math.min(100, Math.round((artistsOver100Count / 10) * 100))
@@ -8410,13 +8417,14 @@ async function loadCuratorCandidates(autoSelect = true, preserveSelected = false
     const seenTrackKeys = new Set();
     const tracksArray = Object.values(activeDb.tracksLookup);
 
-    // Integración de escuchas delta en tiempo real de Last.fm (solo streams dentro del ciclo)
+    // Integración de streams delta en tiempo real (estrictamente post-corte para evitar doble conteo)
+    const dbCutoffMs = Date.parse(window.TuneTrackerStats?.getDbCutoffIso?.(activeDb) || activeDb?.summary?.lastStream || '2026-10-16T00:39:28.526Z') || 0;
     const deltaMap = new Map();
     const deltaMetaMap = new Map();
     if (currentSource === 'unified' && Array.isArray(lastFmRecentDelta) && lastFmRecentDelta.length > 0) {
         lastFmRecentDelta.forEach(t => {
-            const uts = t?.date?.uts ? parseInt(t.date.uts, 10) * 1000 : 0;
-            if (!uts || uts < cycleWindowStartMs || uts > cycleWindowEndMs) return;
+            const uts = window.TuneTrackerStats?.extractTimestampMs?.(t) || (t?.date?.uts ? parseInt(t.date.uts, 10) * 1000 : 0);
+            if (!uts || uts <= dbCutoffMs || uts < cycleWindowStartMs || uts > cycleWindowEndMs) return;
             const tName = t.name || '';
             const tArtist = t.artist ? (t.artist['#text'] || t.artist.name || '') : '';
             const k = `${normalizeKey(tName)}:::${normalizeKey(tArtist)}`;
@@ -8428,6 +8436,31 @@ async function loadCuratorCandidates(autoSelect = true, preserveSelected = false
                     artist: tArtist,
                     album: t.album ? (t.album['#text'] || t.album.name || '') : '',
                     first: new Date(uts).toISOString().slice(0, 10)
+                });
+            }
+        });
+    }
+
+    // Integrar estimados mensuales de la Era Tidal / ajustes manuales en el ciclo (solo propietario)
+    if (currentSource === 'unified' && isAppOwner() && tidalEstimates?.tracks) {
+        const tidalTracks = window.TuneTrackerStats?.deduplicateTidalTracks
+            ? window.TuneTrackerStats.deduplicateTidalTracks(tidalEstimates)
+            : Object.values(tidalEstimates.tracks);
+        tidalTracks.forEach(t => {
+            if (!t?.name || !t?.months) return;
+            let tidalPeriodStreams = 0;
+            for (const m of months) {
+                if (t.months[m]) tidalPeriodStreams += Math.max(0, Number(t.months[m]) || 0);
+            }
+            if (tidalPeriodStreams <= 0) return;
+            const k = `${normalizeKey(t.name)}:::${normalizeKey(t.artist || '')}`;
+            deltaMap.set(k, (deltaMap.get(k) || 0) + tidalPeriodStreams);
+            if (!deltaMetaMap.has(k)) {
+                deltaMetaMap.set(k, {
+                    name: t.name,
+                    artist: t.artist || '',
+                    album: t.album || '',
+                    first: months[0] ? `${months[0]}-01` : ''
                 });
             }
         });
@@ -9178,7 +9211,7 @@ function renderCuratorSelectedList() {
                     </div>
                 </div>
                 <div class="d-flex align-items-center gap-1.5 flex-shrink-0 ms-auto">
-                    <span class="curator-badge-plays" title="${t.plays} reproducciones">
+                    <span class="curator-badge-plays" title="${t.plays} streams">
                         ${t.plays}
                     </span>
                     <input type="number"
@@ -9358,7 +9391,7 @@ function renderCuratorBenchList() {
                 </div>
                 <div class="d-flex align-items-center gap-1.5 flex-shrink-0 ms-auto">
                     ${diffLabel ? `<span class="text-secondary d-none d-sm-inline" style="font-size: 0.66rem;" title="Diferencia vs puesto de corte #${targetCount}">${diffLabel}</span>` : ''}
-                    <span class="curator-badge-plays" title="${t.plays} reproducciones">
+                    <span class="curator-badge-plays" title="${t.plays} streams">
                         ${t.plays}
                     </span>
                     ${isInTracklist
@@ -9846,9 +9879,9 @@ async function handleHistoryImportUpload() {
             parsedAll.push(...items);
         }
 
-        const deduped = window.TuneTrackerStats.dedupeListenEvents(parsedAll, 60);
+        const deduped = (window.TuneTrackerStats.dedupeStreamEvents || window.TuneTrackerStats.dedupeListenEvents)(parsedAll, 60);
         if (deduped.length === 0) {
-            setStatus('No se encontraron reproducciones válidas en el archivo.', 'text-warning');
+            setStatus('No se encontraron streams válidos en el archivo.', 'text-warning');
             return;
         }
 
@@ -9857,10 +9890,10 @@ async function handleHistoryImportUpload() {
         for (let b = 0; b < totalBatches; b++) {
             const chunk = deduped.slice(b * 250, (b + 1) * 250);
             setStatus(`Subiendo lote ${b + 1}/${totalBatches} (${chunk.length} streams)...`, 'text-info');
-            const res = await fetch('/api/import-listens', {
+            const res = await fetch('/api/streams/import', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ listens: chunk })
+                body: JSON.stringify({ streams: chunk })
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data.ok) {
@@ -10156,7 +10189,7 @@ function renderCapsuleContent(db, year, monthKey, monthName) {
             <div class="d-flex align-items-center justify-content-between mb-2">
                 <span class="fw-bold text-white fs-6"><i class="fa-solid fa-calendar-check text-info me-1.5"></i> ${monthName} de ${year}</span>
                 <span class="badge rounded-pill px-2.5 py-1 fw-bold" style="background: rgba(6, 182, 212, 0.15) !important; color: #22d3ee !important; border: 1px solid rgba(6, 182, 212, 0.35) !important; font-size: 0.74rem;">
-                    <i class="fa-solid fa-headphones me-1"></i> ${formatNumber(plays)} reproducciones
+                    <i class="fa-solid fa-headphones me-1"></i> ${formatNumber(plays)} streams
                 </span>
             </div>
             ${topArtist ? `
@@ -10190,7 +10223,7 @@ function renderCapsuleContent(db, year, monthKey, monthName) {
                             <div class="fw-bold text-white text-truncate" style="font-size: 0.78rem;">${t.name}</div>
                             <small class="text-secondary text-truncate d-block" style="font-size: 0.68rem;">${t.artist}</small>
                         </div>
-                        <span class="badge bg-secondary bg-opacity-25 text-white flex-shrink-0" style="font-size: 0.68rem;">${t.plays} reps</span>
+                        <span class="badge bg-secondary bg-opacity-25 text-white flex-shrink-0" style="font-size: 0.68rem;">${t.plays} streams</span>
                     </div>
                 `;
             }).join('')}
@@ -11514,7 +11547,7 @@ function renderProfileTimeline(db) {
                 <div class="text-info fw-bold" style="font-size: 0.72rem;">${year}</div>
                 <div class="text-white fw-semibold mt-1" style="font-size: 0.82rem;">${escapeHtml(artist?.name || 'Etapa exploratoria')}</div>
                 <div class="text-secondary" style="font-size: 0.72rem;">${track ? `Tu canción más repetida: <strong class="text-white">${escapeHtml(track.name)}</strong>` : 'Tu historia musical de ese año'}</div>
-                <div class="text-secondary mt-1" style="font-size: 0.68rem;">${formatNumber(yearData.plays || 0)} reproducciones · <button class="btn btn-link p-0 text-info text-decoration-none" style="font-size: 0.68rem;" onclick="openCapsuleModal()">Explorar la cápsula</button></div>
+                <div class="text-secondary mt-1" style="font-size: 0.68rem;">${formatNumber(yearData.plays || 0)} streams · <button class="btn btn-link p-0 text-info text-decoration-none" style="font-size: 0.68rem;" onclick="openCapsuleModal()">Explorar la cápsula</button></div>
             </div>
         `;
     }).filter(Boolean).slice(0, 8).join('');
@@ -11985,7 +12018,7 @@ function buildWrappedHints(db) {
     }
     if (trackList[0]) {
         const floor = Math.max(10, Math.floor((trackList[0].plays || 0) / 10) * 10);
-        hints.push(`Tu canción del año ya superó las ${formatNumber(floor)} reproducciones… y sigue sumando.`);
+        hints.push(`Tu canción del año ya superó los ${formatNumber(floor)} streams… y sigue sumando.`);
     }
     if (artistList.length >= 5) {
         const pick = artistList[1 + (new Date().getDate() % 4)];
@@ -12225,13 +12258,19 @@ function getAnnualWrappedData(db, year = '2026') {
         }
     });
 
-    // Unificar estadísticas con Era Tidal y ajustes manuales del año
+    // Unificar estadísticas con Era Tidal y ajustes manuales del año (solo propietario, coherente con stats-engine)
     let tidalTrackAdded = 0;
-    if (typeof tidalEstimates !== 'undefined' && tidalEstimates) {
-        Object.values(tidalEstimates.tracks || {}).forEach(t => {
+    if (isAppOwner() && typeof tidalEstimates !== 'undefined' && tidalEstimates) {
+        const tidalScope = window.TuneTrackerStats?.computeTidalTotals
+            ? window.TuneTrackerStats.computeTidalTotals(tidalEstimates, { year })
+            : null;
+        const tidalTracksList = window.TuneTrackerStats?.deduplicateTidalTracks
+            ? window.TuneTrackerStats.deduplicateTidalTracks(tidalEstimates)
+            : Object.values(tidalEstimates.tracks || {});
+
+        tidalTracksList.forEach(t => {
             const addPlays = Number(t?.years?.[year]) || 0;
             if (!addPlays) return;
-            tidalTrackAdded += addPlays;
             const name = t.name || '';
             const artist = t.artist || '';
             if (name && artist) {
@@ -12264,6 +12303,8 @@ function getAnnualWrappedData(db, year = '2026') {
             prevA.plays += addPlays;
             artistMap.set(ak, prevA);
         });
+
+        tidalTrackAdded = tidalScope ? tidalScope.streams : tidalTracksList.reduce((acc, t) => acc + (Number(t?.years?.[year]) || 0), 0);
     }
 
     const tracks = Array.from(trackMap.values()).sort((a, b) => b.plays - a.plays);
@@ -12456,7 +12497,7 @@ function renderWrappedSlide(index) {
                     <img id="wrapped-hero-track-img" src="${trackCover}" class="wrapped-hero-cover mb-2.5" alt="${escapeHtml(topTrack?.name || 'Canción')}" onerror="safeImgError(this)">
                     <h4 class="fw-bold text-white mb-0 text-truncate">${escapeHtml(topTrack?.name || 'Sin datos')}</h4>
                     <div class="text-white text-opacity-75 mb-2" style="font-size: 0.82rem;">${escapeHtml(topTrack?.artist || '')}</div>
-                    <span class="badge rounded-pill px-3 py-1" style="background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid rgba(245,158,11,0.35); font-size: 0.72rem;">${formatNumber(topTrack?.plays || 0)} reproducciones</span>
+                    <span class="badge rounded-pill px-3 py-1" style="background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid rgba(245,158,11,0.35); font-size: 0.72rem;">${formatNumber(topTrack?.plays || 0)} streams</span>
                 </div>
                 <div class="wrapped-glass-box">
                     <div class="text-secondary text-uppercase fw-bold mb-2" style="font-size: 0.62rem; letter-spacing: 0.08em;">TOP 5 CANCIONES DE ${escapeHtml(data.year)}</div>
@@ -13421,7 +13462,7 @@ async function renderStreamManagerList(filter = currentStreamManagerFilter, quer
             </div>
             <div class="d-flex align-items-center gap-2 flex-shrink-0">
                 <div class="text-end" style="font-size: 0.72rem;">
-                    <strong class="text-white d-block">${formatNumber(item.totalPlays)} reps</strong>
+                    <strong class="text-white d-block">${formatNumber(item.totalPlays)} streams</strong>
                     <span class="text-info" style="font-size: 0.65rem;">+${formatNumber(item.addedPlays)} añadidos</span>
                 </div>
                 <button type="button" class="btn btn-sm btn-outline-info rounded-pill px-2.5 py-1" style="font-size: 0.70rem;" onclick="openStreamAdjustmentModal('${item.type}', '${escapeJsStr(item.name)}', '${escapeJsStr(item.artist || '')}')" title="Modificar">

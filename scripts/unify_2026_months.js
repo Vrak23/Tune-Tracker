@@ -53,16 +53,16 @@ function allocateProportionally(items, targetTotal) {
 
 // Build lookup maps on HEAD
 const trackLookupMap = new Map();
-Object.keys(u.tracksLookup || {}).forEach(k => {
-    trackLookupMap.set(stripKey(k), u.tracksLookup[k]);
+Object.values(u.tracksLookup || {}).forEach(entry => {
+    trackLookupMap.set(`${stripKey(entry.name)}:::${stripKey(entry.artist)}`, entry);
 });
 const artistLookupMap = new Map();
-Object.keys(u.artistsLookup || {}).forEach(k => {
-    artistLookupMap.set(stripKey(k), u.artistsLookup[k]);
+Object.values(u.artistsLookup || {}).forEach(entry => {
+    artistLookupMap.set(stripKey(entry.name), entry);
 });
 const albumLookupMap = new Map();
-Object.keys(u.albumsLookup || {}).forEach(k => {
-    albumLookupMap.set(stripKey(k), u.albumsLookup[k]);
+Object.values(u.albumsLookup || {}).forEach(entry => {
+    albumLookupMap.set(`${stripKey(entry.name)}:::${stripKey(entry.artist)}`, entry);
 });
 
 // Reset 2026-01..2026-07 in lookups back to pristine f058ef5 values before re-applying cleanly

@@ -390,11 +390,17 @@ function main() {
     // Actualizar summary
     const lastTs = rows[rows.length - 1].ts;
     u.summary.validStreams = (u.summary.validStreams || 0) + rows.length;
+    u.summary.totalStreams = u.summary.validStreams;
     u.summary.totalHours = (parseFloat(u.summary.totalHours || 0) + (addedMsTotal / 3600000)).toFixed(1);
     u.summary.totalArtists = Object.keys(artistsLookup).length;
     u.summary.totalAlbums = Object.keys(albumsLookup).length;
     u.summary.totalTracks = Object.keys(tracksLookup).length;
     u.summary.lastStream = lastTs;
+
+    // Sincronizar totales exactos de yearlyTops['overall'] con summary
+    overall.plays = u.summary.validStreams;
+    overall.streams = u.summary.validStreams;
+    overall.hours = String(u.summary.totalHours);
 
     // Actualizar recent (últimas 100 en orden descendente)
     const newRecent = rows.slice(-100).reverse().map(r => ({

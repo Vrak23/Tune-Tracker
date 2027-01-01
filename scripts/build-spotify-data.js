@@ -274,6 +274,9 @@ const overallAlbumCounts = {};
 for (const [k, al] of Object.entries(albumsLookup)) overallAlbumCounts[k] = al.plays;
 
 yearlyTops['overall'] = {
+  plays: validStreams,
+  streams: validStreams,
+  hours: (totalMs / (1000 * 60 * 60)).toFixed(1),
   tracks: getTopTracksList(overallTrackCounts, 100),
   artists: getTopArtistsList(overallArtistCounts, 100),
   albums: getTopAlbumsList(overallAlbumCounts, 100)

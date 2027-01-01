@@ -128,7 +128,7 @@ async function main() {
                 first: '2026-01-01T00:00:00Z',
                 last: '2026-10-15T05:00:00Z',
                 years: { '2026': lfPlays },
-                months: { '2026-10': lfPlays },
+                months: {},
                 platforms: { 'Last.fm (Otras plataformas)': lfPlays },
                 gap: lfPlays,
                 uri: null
@@ -183,7 +183,7 @@ async function main() {
                 first: '2026-01-01T00:00:00Z',
                 last: '2026-10-15T05:00:00Z',
                 years: { '2026': lfPlays },
-                months: { '2026-10': lfPlays },
+                months: {},
                 gap: lfPlays,
                 tracks: []
             };
@@ -238,7 +238,7 @@ async function main() {
                 first: '2026-01-01T00:00:00Z',
                 last: '2026-10-15T05:00:00Z',
                 years: { '2026': lfPlays },
-                months: { '2026-10': lfPlays },
+                months: {},
                 gap: lfPlays,
                 tracks: []
             };

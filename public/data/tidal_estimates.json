@@ -7,8 +7,11 @@
   },
   "summary": {
     "estimatedStreams": 16000,
-    "topArtistsCount": 15,
-    "topTracksCount": 35
+    "topArtistsCount": 12,
+    "topTracksCount": 35,
+    "monthsTotalStreams": 17213,
+    "artistsStreams": 9666,
+    "tracksStreams": 1870
   },
   "months": {
     "2025-08": {
@@ -136,84 +139,96 @@
       "years": {
         "2025": 1055,
         "2026": 2135
-      }
+      },
+      "streams": 3190
     },
     "Sylosis": {
       "plays": 1963,
       "years": {
         "2025": 289,
         "2026": 1674
-      }
+      },
+      "streams": 1963
     },
     "Linkin Park": {
       "plays": 1969,
       "years": {
         "2025": 860,
         "2026": 1109
-      }
+      },
+      "streams": 1969
     },
     "Bleed From Within": {
       "plays": 789,
       "years": {
         "2025": 116,
         "2026": 673
-      }
+      },
+      "streams": 789
     },
     "Slipknot": {
       "plays": 695,
       "years": {
         "2025": 319,
         "2026": 376
-      }
+      },
+      "streams": 695
     },
     "Three Days Grace": {
       "plays": 320,
       "years": {
         "2025": 274,
         "2026": 46
-      }
+      },
+      "streams": 320
     },
     "Rodrigo y Gabriela": {
       "plays": 165,
       "years": {
         "2025": 90,
         "2026": 75
-      }
+      },
+      "streams": 165
     },
     "Dead by Sunrise": {
       "plays": 235,
       "years": {
         "2025": 115,
         "2026": 120
-      }
+      },
+      "streams": 235
     },
     "Placebo": {
       "plays": 140,
       "years": {
         "2025": 109,
         "2026": 31
-      }
+      },
+      "streams": 140
     },
     "Yungblud": {
       "plays": 100,
       "years": {
         "2025": 40,
         "2026": 60
-      }
+      },
+      "streams": 100
     },
     "Kid Bookie": {
       "plays": 65,
       "years": {
         "2025": 25,
         "2026": 40
-      }
+      },
+      "streams": 65
     },
     "Trivium": {
       "plays": 35,
       "years": {
         "2025": 0,
         "2026": 35
-      }
+      },
+      "streams": 35
     }
   },
   "tracks": {
@@ -232,7 +247,8 @@
         "2026-03": 30,
         "2026-04": 30,
         "2026-05": 22
-      }
+      },
+      "streams": 142
     },
     "idontcare:::megadeth": {
       "name": "I Don't Care",
@@ -249,7 +265,8 @@
         "2026-02": 25,
         "2026-03": 30,
         "2026-05": 22
-      }
+      },
+      "streams": 112
     },
     "lettherebeshred:::megadeth": {
       "name": "Let There Be Shred",
@@ -265,7 +282,8 @@
         "2026-02": 12,
         "2026-03": 15,
         "2026-04": 10
-      }
+      },
+      "streams": 52
     },
     "puppetparade:::megadeth": {
       "name": "Puppet Parade",
@@ -282,7 +300,8 @@
         "2026-02": 20,
         "2026-03": 20,
         "2026-05": 18
-      }
+      },
+      "streams": 83
     },
     "heygod:::megadeth": {
       "name": "Hey God?!",
@@ -299,7 +318,8 @@
         "2026-02": 20,
         "2026-03": 25,
         "2026-05": 18
-      }
+      },
+      "streams": 93
     },
     "thelastnote:::megadeth": {
       "name": "The Last Note",
@@ -316,7 +336,8 @@
         "2026-02": 25,
         "2026-03": 35,
         "2026-05": 25
-      }
+      },
+      "streams": 120
     },
     "iamwar:::megadeth": {
       "name": "I Am War",
@@ -333,7 +354,8 @@
         "2026-03": 25,
         "2026-04": 20,
         "2026-05": 19
-      }
+      },
+      "streams": 94
     },
     "madetokill:::megadeth": {
       "name": "Made To Kill",
@@ -348,7 +370,8 @@
         "2025-11": 10,
         "2026-03": 10,
         "2026-05": 8
-      }
+      },
+      "streams": 28
     },
     "tearsinavial2019remaster:::megadeth": {
       "name": "Tears In a Vial - 2019 Remaster",
@@ -365,24 +388,8 @@
         "2026-01": 20,
         "2026-03": 35,
         "2026-05": 28
-      }
-    },
-    "tearsinavial:::megadeth": {
-      "name": "Tears In a Vial",
-      "artist": "Megadeth",
-      "album": "The System Has Failed",
-      "plays": 123,
-      "years": {
-        "2025": 40,
-        "2026": 83
       },
-      "months": {
-        "2025-08": 20,
-        "2025-11": 20,
-        "2026-01": 20,
-        "2026-03": 35,
-        "2026-05": 28
-      }
+      "streams": 123
     },
     "thenewflesh:::sylosis": {
       "name": "The New Flesh",
@@ -399,7 +406,8 @@
         "2026-02": 25,
         "2026-03": 35,
         "2026-05": 42
-      }
+      },
+      "streams": 132
     },
     "erased:::sylosis": {
       "name": "Erased",
@@ -415,7 +423,8 @@
         "2026-02": 10,
         "2026-03": 10,
         "2026-05": 11
-      }
+      },
+      "streams": 41
     },
     "allglorynovalour:::sylosis": {
       "name": "All Glory, No Valour",
@@ -429,7 +438,8 @@
       "months": {
         "2025-11": 1,
         "2026-03": 2
-      }
+      },
+      "streams": 3
     },
     "lacerations:::sylosis": {
       "name": "Lacerations",
@@ -444,7 +454,8 @@
         "2025-11": 5,
         "2026-02": 5,
         "2026-03": 8
-      }
+      },
+      "streams": 18
     },
     "mirrormirror:::sylosis": {
       "name": "Mirror Mirror",
@@ -460,7 +471,8 @@
         "2026-02": 10,
         "2026-03": 10,
         "2026-05": 10
-      }
+      },
+      "streams": 40
     },
     "sparedfromtheguillotine:::sylosis": {
       "name": "Spared From The Guillotine",
@@ -477,7 +489,8 @@
         "2026-02": 15,
         "2026-03": 20,
         "2026-05": 17
-      }
+      },
+      "streams": 67
     },
     "adornmythrone:::sylosis": {
       "name": "Adorn My Throne",
@@ -492,7 +505,8 @@
         "2025-12": 2,
         "2026-03": 5,
         "2026-06": 5
-      }
+      },
+      "streams": 12
     },
     "everywhereatonce:::sylosis": {
       "name": "Everywhere At Once",
@@ -507,7 +521,8 @@
         "2025-11": 3,
         "2026-03": 3,
         "2026-05": 5
-      }
+      },
+      "streams": 11
     },
     "circleofswords:::sylosis": {
       "name": "Circle Of Swords",
@@ -522,7 +537,8 @@
         "2025-11": 4,
         "2026-02": 4,
         "2026-03": 8
-      }
+      },
+      "streams": 16
     },
     "beneaththesurface:::sylosis": {
       "name": "Beneath The Surface",
@@ -538,7 +554,8 @@
         "2026-02": 10,
         "2026-03": 15,
         "2026-05": 10
-      }
+      },
+      "streams": 45
     },
     "seedsintheriver:::sylosis": {
       "name": "Seeds In The River",
@@ -549,7 +566,8 @@
         "2025": 0,
         "2026": 0
       },
-      "months": {}
+      "months": {},
+      "streams": 0
     },
     "asignofthingstocome:::sylosis": {
       "name": "A Sign of Things to Come",
@@ -565,7 +583,8 @@
         "2025-11": 5,
         "2026-02": 10,
         "2026-03": 16
-      }
+      },
+      "streams": 36
     },
     "talkingtomyself:::linkinpark": {
       "name": "Talking to Myself",
@@ -583,7 +602,8 @@
         "2026-02": 15,
         "2026-03": 20,
         "2026-05": 20
-      }
+      },
+      "streams": 90
     },
     "overflow:::linkinpark": {
       "name": "Overflow",
@@ -600,7 +620,8 @@
         "2026-02": 10,
         "2026-03": 11,
         "2026-05": 10
-      }
+      },
+      "streams": 51
     },
     "violentnature:::bleedfromwithin": {
       "name": "Violent Nature",
@@ -617,7 +638,8 @@
         "2026-02": 10,
         "2026-03": 15,
         "2026-05": 10
-      }
+      },
+      "streams": 45
     },
     "dyingsun:::bleedfromwithin": {
       "name": "Dying Sun",
@@ -632,7 +654,8 @@
         "2025-11": 10,
         "2026-02": 10,
         "2026-03": 15
-      }
+      },
+      "streams": 35
     },
     "ahopeinhell:::bleedfromwithin": {
       "name": "A Hope in Hell",
@@ -647,7 +670,8 @@
         "2025-10": 5,
         "2026-02": 5,
         "2026-03": 15
-      }
+      },
+      "streams": 25
     },
     "godcomplex:::bleedfromwithin": {
       "name": "God Complex",
@@ -661,7 +685,8 @@
       "months": {
         "2025-10": 3,
         "2026-03": 10
-      }
+      },
+      "streams": 13
     },
     "abandon:::bleedfromwithin": {
       "name": "Abandon",
@@ -678,7 +703,8 @@
         "2026-03": 15,
         "2026-05": 15,
         "2026-06": 10
-      }
+      },
+      "streams": 70
     },
     "inwaves:::threedaysgrace": {
       "name": "In Waves",
@@ -692,7 +718,8 @@
       "months": {
         "2025-08": 10,
         "2026-02": 3
-      }
+      },
+      "streams": 13
     },
     "hanuman:::rodrigoygabriela": {
       "name": "Hanuman",
@@ -708,7 +735,8 @@
         "2025-12": 5,
         "2026-02": 10,
         "2026-03": 13
-      }
+      },
+      "streams": 43
     },
     "thesoundmaker:::rodrigoygabriela": {
       "name": "The Soundmaker",
@@ -724,7 +752,8 @@
         "2025-12": 5,
         "2026-02": 10,
         "2026-03": 12
-      }
+      },
+      "streams": 42
     },
     "toolate:::deadbysunrise": {
       "name": "Too Late",
@@ -740,7 +769,8 @@
         "2025-10": 7,
         "2026-02": 5,
         "2026-03": 10
-      }
+      },
+      "streams": 27
     },
     "letdown:::deadbysunrise": {
       "name": "Let Down",
@@ -756,23 +786,8 @@
         "2025-10": 7,
         "2026-02": 10,
         "2026-03": 10
-      }
-    },
-    "blamefeattaylor:::kidbookie": {
-      "name": "BLAME (feat. Corey Taylor)",
-      "artist": "Kid Bookie",
-      "album": "BLAME (feat. Corey Taylor)",
-      "plays": 43,
-      "years": {
-        "2025": 15,
-        "2026": 28
       },
-      "months": {
-        "2025-08": 10,
-        "2025-11": 5,
-        "2026-02": 10,
-        "2026-03": 18
-      }
+      "streams": 34
     },
     "blamefeatcoreytaylor:::kidbookie": {
       "name": "BLAME (feat. Corey Taylor)",
@@ -788,7 +803,8 @@
         "2025-11": 5,
         "2026-02": 10,
         "2026-03": 18
-      }
+      },
+      "streams": 43
     },
     "war:::yungblud": {
       "name": "War",
@@ -804,7 +820,8 @@
         "2025-11": 5,
         "2026-02": 10,
         "2026-03": 11
-      }
+      },
+      "streams": 36
     },
     "burymewithmyscreams:::trivium": {
       "name": "Bury Me With My Screams",
@@ -819,7 +836,8 @@
         "2026-01": 10,
         "2026-02": 10,
         "2026-03": 15
-      }
+      },
+      "streams": 35
     }
   }
 }

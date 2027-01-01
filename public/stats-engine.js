@@ -10,6 +10,9 @@
     const MESES_LARGO = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
     const MESES_CORTO = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
     const DEFAULT_FALLBACK_MS = 210000; // 3.5 min fallback solo si duration_ms == 0
+    const DEFAULT_STREAM_HOURS = DEFAULT_FALLBACK_MS / 3600000;
+    const TIDAL_ERA_START = '2025-08-16';
+    const TIDAL_ERA_END = '2026-07-31';
 
     function normalizeTextKey(str) {
         return String(str || '')
@@ -20,6 +23,236 @@
             .replace(/[^\w\s]/g, ' ')
             .replace(/\s+/g, ' ')
             .trim();
+    }
+
+    function normalizeStreamCount(item) {
+        if (!item || typeof item !== 'object') return 0;
+        const val = item.streams ?? item.plays ?? item.playcount ?? 0;
+        const n = Number(val);
+        return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+    }
+
+    function getTidalTrackStreams(tidalEstimates, name, artist, options = {}) {
+        if (!tidalEstimates?.tracks || !name) return 0;
+        const normN = normalizeAlnumKey(name);
+        const normA = normalizeAlnumKey(artist || '');
+        const textN = normalizeTextKey(name);
+        const textA = normalizeTextKey(artist || '');
+        if (!normN && !textN) return 0;
+
+        let matched = tidalEstimates.tracks[`${normN}:::${normA}`] || null;
+        if (!matched) {
+            for (const entry of Object.values(tidalEstimates.tracks)) {
+                if (!entry || !entry.name) continue;
+                const eNormN = normalizeAlnumKey(entry.name);
+                const eNormA = normalizeAlnumKey(entry.artist || '');
+                const eTextN = normalizeTextKey(entry.name);
+                const eTextA = normalizeTextKey(entry.artist || '');
+                const nameMatches = (eNormN && eNormN === normN) || (eTextN && eTextN === textN);
+                const artistMatches = !normA || !eNormA || eNormA === normA || eTextA === textA || eNormA.includes(normA) || normA.includes(eNormA);
+                if (nameMatches && artistMatches) {
+                    matched = entry;
+                    break;
+                }
+            }
+        }
+        if (!matched) return 0;
+        return extractTidalEntryStreamsForScope(matched, options);
+    }
+
+    function getTidalArtistStreams(tidalEstimates, artistName, options = {}) {
+        if (!tidalEstimates?.artists || !artistName) return 0;
+        const normA = normalizeAlnumKey(artistName);
+        const textA = normalizeTextKey(artistName);
+        if (!normA && !textA) return 0;
+
+        let matched = null;
+        for (const [k, entry] of Object.entries(tidalEstimates.artists)) {
+            if (!entry) continue;
+            const eNorm = normalizeAlnumKey(k);
+            const eText = normalizeTextKey(k);
+            if ((eNorm && eNorm === normA) || (eText && eText === textA)) {
+                matched = entry;
+                break;
+            }
+        }
+        if (!matched) return 0;
+        return extractTidalEntryStreamsForScope(matched, options);
+    }
+
+    function extractTidalEntryStreamsForScope(entry, { year = null, ym = null, fromYM = null, toYM = null } = {}) {
+        if (!entry) return 0;
+        if (ym) {
+            return Math.max(0, Number(entry.months?.[ym] || 0));
+        }
+        if (fromYM && toYM) {
+            if (entry.months && typeof entry.months === 'object') {
+                let sum = 0;
+                for (const [mk, cnt] of Object.entries(entry.months)) {
+                    if (mk >= fromYM && mk <= toYM) sum += Math.max(0, Number(cnt || 0));
+                }
+                return sum;
+            }
+            return 0;
+        }
+        if (year) {
+            return Math.max(0, Number(entry.years?.[String(year)] || 0));
+        }
+        return normalizeStreamCount(entry);
+    }
+
+    function deduplicateTidalTracks(tidalEstimates) {
+        if (!tidalEstimates?.tracks || typeof tidalEstimates.tracks !== 'object') return [];
+        const deduped = new Map();
+        for (const entry of Object.values(tidalEstimates.tracks)) {
+            if (!entry || !entry.name) continue;
+            const streams = normalizeStreamCount(entry);
+            const key = `${normalizeTextKey(entry.name)}:::${normalizeTextKey(entry.artist || '')}`;
+            const prev = deduped.get(key);
+            if (!prev || streams > normalizeStreamCount(prev)) {
+                deduped.set(key, entry);
+            }
+        }
+        return Array.from(deduped.values());
+    }
+
+    function computeTidalTotals(tidalEstimates, options = {}) {
+        if (!tidalEstimates || typeof tidalEstimates !== 'object') {
+            return { streams: 0, plays: 0, hours: 0, tracks: [], artists: [], uniqueArtists: 0, uniqueAlbums: 0 };
+        }
+        const { year = null, ym = null, fromYM = null, toYM = null, useMonthlyEraSummary = false } = options;
+        const uniqueTracks = deduplicateTidalTracks(tidalEstimates);
+
+        let trackStreamsSum = 0;
+        const tracks = [];
+        const albumSet = new Set();
+        for (const t of uniqueTracks) {
+            const s = extractTidalEntryStreamsForScope(t, { year, ym, fromYM, toYM });
+            if (s <= 0) continue;
+            trackStreamsSum += s;
+            if (t.album) albumSet.add(normalizeTextKey(t.album));
+            tracks.push({
+                name: t.name,
+                artist: t.artist || '',
+                album: t.album || '',
+                streams: s,
+                plays: s,
+                uri: t.uri || null
+            });
+        }
+        tracks.sort((a, b) => b.streams - a.streams);
+
+        const artists = [];
+        for (const [artName, obj] of Object.entries(tidalEstimates.artists || {})) {
+            if (!artName || !obj) continue;
+            const s = extractTidalEntryStreamsForScope(obj, { year, ym, fromYM, toYM });
+            if (s <= 0) continue;
+            artists.push({ name: artName, streams: s, plays: s });
+        }
+        artists.sort((a, b) => b.streams - a.streams);
+
+        let totalStreams = trackStreamsSum;
+        if (useMonthlyEraSummary && tidalEstimates.months && typeof tidalEstimates.months === 'object') {
+            let monthSum = 0;
+            for (const [mk, mv] of Object.entries(tidalEstimates.months)) {
+                if (year && !mk.startsWith(`${year}-`)) continue;
+                if (ym && mk !== ym) continue;
+                if (fromYM && mk < fromYM) continue;
+                if (toYM && mk > toYM) continue;
+                monthSum += Math.max(0, Number(mv?.total || 0));
+            }
+            if (monthSum > 0) totalStreams = monthSum;
+        }
+
+        const uniqueArtists = artists.length || new Set(tracks.map(t => normalizeTextKey(t.artist)).filter(Boolean)).size;
+        return {
+            streams: totalStreams,
+            plays: totalStreams,
+            hours: totalStreams * DEFAULT_STREAM_HOURS,
+            tracks,
+            artists,
+            uniqueArtists,
+            uniqueAlbums: albumSet.size
+        };
+    }
+
+    function mergeTidalWithOverrides(rawDefaultTidal, customOverrides) {
+        if (!rawDefaultTidal || typeof rawDefaultTidal !== 'object') {
+            return { period: 'Sin Era Tidal', summary: { estimatedStreams: 0 }, months: {}, tracks: {}, artists: {} };
+        }
+        const merged = JSON.parse(JSON.stringify(rawDefaultTidal));
+        merged.tracks = merged.tracks || {};
+        merged.artists = merged.artists || {};
+
+        const overrides = customOverrides && typeof customOverrides === 'object' ? customOverrides : { tracks: {}, artists: {} };
+
+        if (overrides.tracks && typeof overrides.tracks === 'object') {
+            for (const [k, ovr] of Object.entries(overrides.tracks)) {
+                if (!ovr || typeof ovr !== 'object') continue;
+                const targetKey = Object.keys(merged.tracks).find(tk => {
+                    if (tk === k) return true;
+                    const existing = merged.tracks[tk];
+                    if (!existing || !ovr.name) return false;
+                    return normalizeTextKey(existing.name) === normalizeTextKey(ovr.name) &&
+                        normalizeTextKey(existing.artist || '') === normalizeTextKey(ovr.artist || '');
+                }) || k;
+
+                if (ovr.deleted) {
+                    delete merged.tracks[targetKey];
+                    continue;
+                }
+                const existing = merged.tracks[targetKey] || {};
+                const streams = Math.max(0, Math.round(Number(ovr.streams ?? ovr.plays ?? 0) || 0));
+                const y25 = ovr.years?.['2025'] !== undefined
+                    ? Math.max(0, Math.round(Number(ovr.years['2025']) || 0))
+                    : Math.round(streams * 0.35);
+                const y26 = ovr.years?.['2026'] !== undefined
+                    ? Math.max(0, Math.round(Number(ovr.years['2026']) || 0))
+                    : Math.max(0, streams - y25);
+                const finalStreams = (ovr.years?.['2025'] !== undefined && ovr.years?.['2026'] !== undefined)
+                    ? (y25 + y26)
+                    : streams;
+
+                merged.tracks[targetKey] = {
+                    name: ovr.name || existing.name || '',
+                    artist: ovr.artist || existing.artist || '',
+                    album: ovr.album || existing.album || '',
+                    streams: finalStreams,
+                    plays: finalStreams,
+                    years: { '2025': y25, '2026': y26 },
+                    months: ovr.months || existing.months || {}
+                };
+            }
+        }
+
+        if (overrides.artists && typeof overrides.artists === 'object') {
+            for (const [k, ovr] of Object.entries(overrides.artists)) {
+                if (!ovr || typeof ovr !== 'object') continue;
+                const matchedKey = Object.keys(merged.artists).find(ak => normalizeAlnumKey(ak) === normalizeAlnumKey(k)) || ovr.name || k;
+                if (ovr.deleted) {
+                    delete merged.artists[matchedKey];
+                    continue;
+                }
+                const streams = Math.max(0, Math.round(Number(ovr.streams ?? ovr.plays ?? 0) || 0));
+                const y25 = ovr.years?.['2025'] !== undefined
+                    ? Math.max(0, Math.round(Number(ovr.years['2025']) || 0))
+                    : Math.round(streams * 0.35);
+                const y26 = ovr.years?.['2026'] !== undefined
+                    ? Math.max(0, Math.round(Number(ovr.years['2026']) || 0))
+                    : Math.max(0, streams - y25);
+                const finalStreams = (ovr.years?.['2025'] !== undefined && ovr.years?.['2026'] !== undefined)
+                    ? (y25 + y26)
+                    : streams;
+
+                merged.artists[matchedKey] = {
+                    streams: finalStreams,
+                    plays: finalStreams,
+                    years: { '2025': y25, '2026': y26 }
+                };
+            }
+        }
+
+        return merged;
     }
 
     function normalizeAlnumKey(str) {
@@ -576,6 +809,11 @@
         const liveInRange = filterTracksByBounds(scopedLiveSource, bounds);
         const liveAgg = aggregateLiveTracks(liveInRange);
 
+        const attachStreamsAlias = (arr) => arr.map(item => {
+            const count = normalizeStreamCount(item);
+            return { ...item, streams: count, plays: count };
+        });
+
         // Mode 1: Pure Live (Spotify / Supabase only)
         if (src === 'live') {
             const periodDays = computePeriodDays({ range: r, bounds, src: 'live', db, liveInRange, now });
@@ -584,18 +822,44 @@
                 source: 'live',
                 range: r,
                 bounds,
+                streams: liveAgg.plays,
                 plays: liveAgg.plays,
                 hours: liveAgg.hours,
                 periodDays,
                 avgPerDay,
                 uniqueArtists: liveAgg.uniqueArtists,
                 uniqueAlbums: liveAgg.uniqueAlbums,
-                tracks: liveAgg.tracks,
-                artists: liveAgg.artists,
-                albums: liveAgg.albums,
+                tracks: attachStreamsAlias(liveAgg.tracks),
+                artists: attachStreamsAlias(liveAgg.artists),
+                albums: attachStreamsAlias(liveAgg.albums),
                 liveInRange,
                 staticData: null
             };
+        }
+
+        // Determine Tidal scope for this range (owner only, excluding era-spotify)
+        const allowTidal = Boolean(isOwner && tidalEstimates && r !== 'era-spotify');
+        let tidalScope = null;
+        if (allowTidal) {
+            if (r === 'overall' || r === 'era-live') {
+                tidalScope = computeTidalTotals(tidalEstimates);
+            } else if (r === 'era-tidal') {
+                tidalScope = computeTidalTotals(tidalEstimates, { useMonthlyEraSummary: true });
+            } else if (r.startsWith('year-')) {
+                tidalScope = computeTidalTotals(tidalEstimates, { year: bounds.year });
+            } else if (r === 'current-month' || r.startsWith('month-')) {
+                const ym = `${bounds.year}-${pad2(bounds.month)}`;
+                tidalScope = computeTidalTotals(tidalEstimates, { ym });
+            } else if (r === 'last-month') {
+                tidalScope = computeTidalTotals(tidalEstimates, { ym: bounds.ym });
+            } else if (r === 'last-6-months' || r.startsWith('dates_')) {
+                if (bounds.fromD <= TIDAL_ERA_END && bounds.toD >= TIDAL_ERA_START) {
+                    tidalScope = computeTidalTotals(tidalEstimates, {
+                        fromYM: bounds.fromD.slice(0, 7),
+                        toYM: bounds.toD.slice(0, 7)
+                    });
+                }
+            }
         }
 
         // Mode 2: Unified (Static Archive + Live post-cutoff + Tidal adjustments)
@@ -606,7 +870,7 @@
             // Short windows after cutoff should be purely timestamp-accurate (never pollute with full monthly buckets)
             staticData = bounds.fromD <= cutoffDateStr
                 ? getStaticRangeData(db, bounds.fromD, bounds.toD > cutoffDateStr ? cutoffDateStr : bounds.toD)
-                : { plays: 0, hours: '0', tracks: [], artists: [], albums: [] };
+                : { plays: 0, streams: 0, hours: '0', tracks: [], artists: [], albums: [] };
         } else if (r === 'last-month') {
             staticData = db?.yearlyTops?.[bounds.prevY]?.months?.[bounds.prevM]
                 || getStaticRangeData(db, bounds.fromD, bounds.toD);
@@ -616,67 +880,101 @@
         } else if (r === 'last-6-months' || r === 'era-spotify' || r === 'era-live') {
             staticData = getStaticRangeData(db, bounds.fromD, bounds.toD);
         } else if (r === 'era-tidal') {
-            const tTracks = tidalEstimates ? Object.values(tidalEstimates.tracks || {}).map(t => ({
-                name: t.name,
-                artist: t.artist,
-                album: t.album,
-                plays: t.plays,
-                uri: null
-            })).sort((a, b) => b.plays - a.plays) : [];
-            const tArtists = tidalEstimates ? Object.entries(tidalEstimates.artists || {}).map(([name, obj]) => ({
-                name,
-                plays: obj.plays
-            })).sort((a, b) => b.plays - a.plays) : [];
+            const eraTidal = tidalScope || computeTidalTotals(tidalEstimates, { useMonthlyEraSummary: true });
             staticData = {
-                plays: 16200,
-                hours: '850',
-                tracks: tTracks,
-                artists: tArtists,
+                plays: eraTidal.streams,
+                streams: eraTidal.streams,
+                hours: eraTidal.hours.toFixed(1),
+                tracks: eraTidal.tracks,
+                artists: eraTidal.artists,
                 albums: []
             };
         } else if (r.startsWith('dates_')) {
             staticData = bounds.fromD <= cutoffDateStr
                 ? getStaticRangeData(db, bounds.fromD, bounds.toD > cutoffDateStr ? cutoffDateStr : bounds.toD)
-                : { plays: 0, hours: '0', tracks: [], artists: [], albums: [] };
+                : { plays: 0, streams: 0, hours: '0', tracks: [], artists: [], albums: [] };
         } else if (r.startsWith('year-')) {
-            staticData = db?.yearlyTops?.[bounds.year] || { plays: 0, hours: '0', tracks: [], artists: [], albums: [] };
+            staticData = db?.yearlyTops?.[bounds.year] || { plays: 0, streams: 0, hours: '0', tracks: [], artists: [], albums: [] };
         } else if (r.startsWith('month-')) {
             staticData = db?.yearlyTops?.[bounds.year]?.months?.[bounds.month]
-                || { plays: 0, hours: '0', tracks: [], artists: [], albums: [] };
+                || { plays: 0, streams: 0, hours: '0', tracks: [], artists: [], albums: [] };
         } else {
             staticData = db?.yearlyTops?.overall || null;
         }
 
         // Compute summary KPI metrics
-        let totalPlays = 0;
+        let totalStreams = 0;
         let totalHours = 0;
         let uniqueArtists = 0;
         let uniqueAlbums = 0;
 
+        // When tidalEstimates is present for owner, tidalScope.streams ALREADY includes default Tidal + custom overrides.
+        // Only fall back to overrideDeltaFn when tidalEstimates wasn't provided.
         const yearForOverride = r.startsWith('year-') ? bounds.year : (r === 'overall' ? null : undefined);
-        const overrideDelta = (yearForOverride !== undefined && typeof overrideDeltaFn === 'function')
+        const tidalContributionStreams = tidalScope ? tidalScope.streams : 0;
+        const tidalContributionHours = tidalScope ? tidalScope.hours : 0;
+        const fallbackOverrideDelta = (!tidalScope && yearForOverride !== undefined && typeof overrideDeltaFn === 'function')
             ? Number(overrideDeltaFn(yearForOverride) || 0)
             : 0;
 
         if (r === 'overall' && db?.summary) {
             const s = db.summary;
-            totalPlays = (s.validStreams || 0) + liveAgg.plays + overrideDelta;
-            totalHours = parseFloat(s.totalHours || 0) + liveAgg.hours;
-            uniqueArtists = (s.totalArtists || 1654) + liveAgg.uniqueArtists;
-            uniqueAlbums = (s.totalAlbums || 3847) + liveAgg.uniqueAlbums;
+            const baseSummaryStreams = Number(s.totalStreams ?? s.validStreams ?? staticData?.streams ?? staticData?.plays ?? 0);
+            totalStreams = Math.max(0, baseSummaryStreams + liveAgg.plays + tidalContributionStreams + fallbackOverrideDelta);
+            totalHours = Math.max(0, parseFloat(s.totalHours || 0) + liveAgg.hours + tidalContributionHours + (fallbackOverrideDelta * DEFAULT_STREAM_HOURS));
+
+            // Count only genuinely new live/Tidal artists/albums not already in static catalog
+            const knownArtists = new Set(
+                (db.artistsLookup ? Object.values(db.artistsLookup) : (staticData?.artists || []))
+                    .map(a => normalizeTextKey(a.name))
+                    .filter(Boolean)
+            );
+            const knownAlbums = new Set(
+                (db.albumsLookup ? Object.values(db.albumsLookup) : (staticData?.albums || []))
+                    .map(al => normalizeTextKey(al.name))
+                    .filter(Boolean)
+            );
+            const baseArtistsCount = Number(s.totalArtists ?? s.uniqueArtists ?? knownArtists.size);
+            const baseAlbumsCount = Number(s.totalAlbums ?? s.uniqueAlbums ?? knownAlbums.size);
+            let extraArtists = 0;
+            let extraAlbums = 0;
+            liveAgg.artists.forEach(a => {
+                const k = normalizeTextKey(a.name);
+                if (k && !knownArtists.has(k)) { knownArtists.add(k); extraArtists++; }
+            });
+            liveAgg.albums.forEach(al => {
+                const k = normalizeTextKey(al.name);
+                if (k && !knownAlbums.has(k)) { knownAlbums.add(k); extraAlbums++; }
+            });
+            if (tidalScope) {
+                tidalScope.artists.forEach(a => {
+                    const k = normalizeTextKey(a.name);
+                    if (k && !knownArtists.has(k)) { knownArtists.add(k); extraArtists++; }
+                });
+            }
+            uniqueArtists = baseArtistsCount + extraArtists;
+            uniqueAlbums = baseAlbumsCount + extraAlbums;
         } else if (r === 'era-tidal') {
-            totalPlays = 16200;
-            totalHours = 850;
-            uniqueArtists = 48;
-            uniqueAlbums = 85;
+            const eraTidal = tidalScope || computeTidalTotals(tidalEstimates, { useMonthlyEraSummary: true });
+            const extraDelta = typeof overrideDeltaFn === 'function' ? Number(overrideDeltaFn(null) || 0) : 0;
+            totalStreams = Math.max(0, eraTidal.streams + (tidalEstimates?.months ? extraDelta : 0));
+            totalHours = Math.max(0, totalStreams * DEFAULT_STREAM_HOURS);
+            uniqueArtists = eraTidal.uniqueArtists;
+            uniqueAlbums = eraTidal.uniqueAlbums;
         } else {
-            const baseP = Number(staticData?.plays || 0);
+            const baseP = Number(staticData?.streams ?? staticData?.plays ?? 0);
             const baseH = staticData?.hours !== undefined
                 ? parseFloat(staticData.hours || 0)
-                : (baseP * 3.5 / 60);
+                : (baseP * DEFAULT_STREAM_HOURS);
 
-            totalPlays = Math.max(0, baseP + liveAgg.plays + overrideDelta);
-            totalHours = Math.max(0, (Number.isFinite(baseH) ? baseH : (baseP * 3.5 / 60)) + liveAgg.hours);
+            totalStreams = Math.max(0, baseP + liveAgg.plays + tidalContributionStreams + fallbackOverrideDelta);
+            totalHours = Math.max(
+                0,
+                (Number.isFinite(baseH) ? baseH : (baseP * DEFAULT_STREAM_HOURS)) +
+                liveAgg.hours +
+                tidalContributionHours +
+                (fallbackOverrideDelta * DEFAULT_STREAM_HOURS)
+            );
 
             if (r.startsWith('year-')) {
                 let baseArt = staticData?.totalArtists || (staticData?.artists?.length || 0);
@@ -689,15 +987,21 @@
                 const albSet = new Set((staticData?.albums || []).map(al => normalizeTextKey(al.name)).filter(Boolean));
                 let extraArt = 0;
                 let extraAlb = 0;
-                liveAgg.artists.forEach(a => { if (!artSet.has(normalizeTextKey(a.name))) extraArt++; });
-                liveAgg.albums.forEach(al => { if (!albSet.has(normalizeTextKey(al.name))) extraAlb++; });
+                liveAgg.artists.forEach(a => { const k = normalizeTextKey(a.name); if (k && !artSet.has(k)) { artSet.add(k); extraArt++; } });
+                liveAgg.albums.forEach(al => { const k = normalizeTextKey(al.name); if (k && !albSet.has(k)) { albSet.add(k); extraAlb++; } });
+                if (tidalScope) {
+                    tidalScope.artists.forEach(a => { const k = normalizeTextKey(a.name); if (k && !artSet.has(k)) { artSet.add(k); extraArt++; } });
+                }
                 uniqueArtists = baseArt + extraArt;
                 uniqueAlbums = baseAlb + extraAlb;
             } else {
                 const artSet = new Set((staticData?.artists || []).map(a => normalizeTextKey(a.name)).filter(Boolean));
                 const albSet = new Set((staticData?.albums || []).map(al => normalizeTextKey(al.name)).filter(Boolean));
-                liveAgg.artists.forEach(a => artSet.add(normalizeTextKey(a.name)));
-                liveAgg.albums.forEach(al => albSet.add(normalizeTextKey(al.name)));
+                liveAgg.artists.forEach(a => { const k = normalizeTextKey(a.name); if (k) artSet.add(k); });
+                liveAgg.albums.forEach(al => { const k = normalizeTextKey(al.name); if (k) albSet.add(k); });
+                if (tidalScope) {
+                    tidalScope.artists.forEach(a => { const k = normalizeTextKey(a.name); if (k) artSet.add(k); });
+                }
                 uniqueArtists = artSet.size;
                 uniqueAlbums = albSet.size;
             }
@@ -705,19 +1009,20 @@
 
         // Merge Track / Artist / Album lists (accumulate on normalized key collisions, e.g. Special/Deluxe editions)
         const trackMap = new Map();
-        const trackBestPlays = new Map();
+        const trackBestStreams = new Map();
         (staticData?.tracks || []).forEach(t => {
             const k = `${normalizeTextKey(t.name)}:::${normalizeTextKey(t.artist || '')}`;
-            const tPlays = t.plays || 0;
+            const tStreams = normalizeStreamCount(t);
             const existing = trackMap.get(k);
             if (existing) {
-                existing.plays += tPlays;
-                if (tPlays > (trackBestPlays.get(k) || 0)) {
+                existing.plays += tStreams;
+                existing.streams = existing.plays;
+                if (tStreams > (trackBestStreams.get(k) || 0)) {
                     existing.name = t.name;
                     existing.artist = t.artist;
                     if (t.album) existing.album = t.album;
                     if (t.uri) existing.uri = t.uri;
-                    trackBestPlays.set(k, tPlays);
+                    trackBestStreams.set(k, tStreams);
                 } else if (!existing.uri && t.uri) {
                     existing.uri = t.uri;
                 }
@@ -726,47 +1031,50 @@
                     name: t.name,
                     artist: t.artist,
                     album: t.album || '',
-                    plays: tPlays,
+                    plays: tStreams,
+                    streams: tStreams,
                     uri: t.uri || null
                 });
-                trackBestPlays.set(k, tPlays);
+                trackBestStreams.set(k, tStreams);
             }
         });
 
         const artistMap = new Map();
-        const artistBestPlays = new Map();
+        const artistBestStreams = new Map();
         (staticData?.artists || []).forEach(a => {
             const k = normalizeTextKey(a.name);
-            const aPlays = a.plays || 0;
+            const aStreams = normalizeStreamCount(a);
             const existing = artistMap.get(k);
             if (existing) {
-                existing.plays += aPlays;
-                if (aPlays > (artistBestPlays.get(k) || 0)) {
+                existing.plays += aStreams;
+                existing.streams = existing.plays;
+                if (aStreams > (artistBestStreams.get(k) || 0)) {
                     existing.name = a.name;
-                    artistBestPlays.set(k, aPlays);
+                    artistBestStreams.set(k, aStreams);
                 }
             } else {
-                artistMap.set(k, { name: a.name, plays: aPlays });
-                artistBestPlays.set(k, aPlays);
+                artistMap.set(k, { name: a.name, plays: aStreams, streams: aStreams });
+                artistBestStreams.set(k, aStreams);
             }
         });
 
         const albumMap = new Map();
-        const albumBestPlays = new Map();
+        const albumBestStreams = new Map();
         (staticData?.albums || []).forEach(al => {
             const k = `${normalizeTextKey(al.name)}:::${normalizeTextKey(al.artist || '')}`;
-            const alPlays = al.plays || 0;
+            const alStreams = normalizeStreamCount(al);
             const existing = albumMap.get(k);
             if (existing) {
-                existing.plays += alPlays;
-                if (alPlays > (albumBestPlays.get(k) || 0)) {
+                existing.plays += alStreams;
+                existing.streams = existing.plays;
+                if (alStreams > (albumBestStreams.get(k) || 0)) {
                     existing.name = al.name;
                     existing.artist = al.artist || '';
-                    albumBestPlays.set(k, alPlays);
+                    albumBestStreams.set(k, alStreams);
                 }
             } else {
-                albumMap.set(k, { name: al.name, artist: al.artist || '', plays: alPlays });
-                albumBestPlays.set(k, alPlays);
+                albumMap.set(k, { name: al.name, artist: al.artist || '', plays: alStreams, streams: alStreams });
+                albumBestStreams.set(k, alStreams);
             }
         });
 
@@ -782,15 +1090,15 @@
                     const existingT = trackMap.get(tk);
                     if (existingT) {
                         existingT.plays += 1;
+                        existingT.streams = existingT.plays;
                         if (!existingT.image_url && dtImg) existingT.image_url = dtImg;
                     } else {
-                        const baseTrk = db?.tracksLookup?.[tk];
-                        const baseP = baseTrk ? 0 : 0; // static bucket already covers pre-cutoff plays in range
                         trackMap.set(tk, {
                             name: dtName,
                             artist: dtArtist,
                             album: dtAlbum,
-                            plays: baseP + 1,
+                            plays: 1,
+                            streams: 1,
                             image_url: dtImg
                         });
                     }
@@ -800,9 +1108,10 @@
                     const existingA = artistMap.get(ak);
                     if (existingA) {
                         existingA.plays += 1;
+                        existingA.streams = existingA.plays;
                         if (!existingA.image_url && dtImg) existingA.image_url = dtImg;
                     } else {
-                        artistMap.set(ak, { name: dtArtist, plays: 1, image_url: dtImg });
+                        artistMap.set(ak, { name: dtArtist, plays: 1, streams: 1, image_url: dtImg });
                     }
                 }
                 if (dtAlbum) {
@@ -810,49 +1119,67 @@
                     const existingAl = albumMap.get(alk);
                     if (existingAl) {
                         existingAl.plays += 1;
+                        existingAl.streams = existingAl.plays;
                         if (!existingAl.image_url && dtImg) existingAl.image_url = dtImg;
                     } else {
-                        albumMap.set(alk, { name: dtAlbum, artist: dtArtist, plays: 1, image_url: dtImg });
+                        albumMap.set(alk, { name: dtAlbum, artist: dtArtist, plays: 1, streams: 1, image_url: dtImg });
                     }
                 }
             });
         }
 
-        // Apply Tidal / manual overrides onto track & artist rankings for owner on overall / year-2025 / year-2026 / era-live
-        if (isOwner && tidalEstimates && (r === 'overall' || r === 'year-2025' || r === 'year-2026' || r === 'era-live')) {
-            const yrKey = r.startsWith('year-') ? bounds.year : null;
-            Object.values(tidalEstimates.tracks || {}).forEach(ot => {
-                const addP = yrKey ? Number(ot?.years?.[yrKey] || 0) : Number(ot?.plays || 0);
-                if (!addP || !ot.name) return;
+        // Apply Tidal / manual overrides onto track & artist rankings (inserting missing items so custom/Tidal-only items never disappear)
+        if (tidalScope && r !== 'era-tidal') {
+            tidalScope.tracks.forEach(ot => {
+                const addS = ot.streams || 0;
+                if (!addS || !ot.name) return;
                 const k = `${normalizeTextKey(ot.name)}:::${normalizeTextKey(ot.artist || '')}`;
                 const cur = trackMap.get(k);
-                if (cur) cur.plays += addP;
+                if (cur) {
+                    cur.plays += addS;
+                    cur.streams = cur.plays;
+                } else {
+                    trackMap.set(k, {
+                        name: ot.name,
+                        artist: ot.artist || '',
+                        album: ot.album || '',
+                        plays: addS,
+                        streams: addS,
+                        uri: ot.uri || null
+                    });
+                }
             });
-            Object.entries(tidalEstimates.artists || {}).forEach(([artName, oa]) => {
-                const addP = yrKey ? Number(oa?.years?.[yrKey] || 0) : Number(oa?.plays || 0);
-                if (!addP || !artName) return;
-                const k = normalizeTextKey(artName);
+            tidalScope.artists.forEach(oa => {
+                const addS = oa.streams || 0;
+                if (!addS || !oa.name) return;
+                const k = normalizeTextKey(oa.name);
                 const cur = artistMap.get(k);
-                if (cur) cur.plays += addP;
+                if (cur) {
+                    cur.plays += addS;
+                    cur.streams = cur.plays;
+                } else {
+                    artistMap.set(k, { name: oa.name, plays: addS, streams: addS });
+                }
             });
         }
 
         const periodDays = computePeriodDays({ range: r, bounds, src: 'unified', db, liveInRange, now });
-        const avgPerDay = totalPlays > 0 ? totalPlays / periodDays : 0;
+        const avgPerDay = totalStreams > 0 ? totalStreams / periodDays : 0;
 
         return {
             source: 'unified',
             range: r,
             bounds,
-            plays: totalPlays,
+            streams: totalStreams,
+            plays: totalStreams,
             hours: totalHours,
             periodDays,
             avgPerDay,
             uniqueArtists,
             uniqueAlbums,
-            tracks: Array.from(trackMap.values()).sort((a, b) => b.plays - a.plays),
-            artists: Array.from(artistMap.values()).sort((a, b) => b.plays - a.plays),
-            albums: Array.from(albumMap.values()).sort((a, b) => b.plays - a.plays),
+            tracks: Array.from(trackMap.values()).sort((a, b) => b.streams - a.streams),
+            artists: Array.from(artistMap.values()).sort((a, b) => b.streams - a.streams),
+            albums: Array.from(albumMap.values()).sort((a, b) => b.streams - a.streams),
             liveInRange,
             staticData
         };
@@ -863,6 +1190,8 @@
         liveTracks = [],
         source = 'unified',
         range = 'overall',
+        tidalEstimates = null,
+        isOwner = false,
         overrideDeltaFn = null,
         cachedDailyMap = null,
         now = new Date()
@@ -876,6 +1205,7 @@
         const scopedLive = src === 'live'
             ? dedupedLive
             : filterLiveTracksAfterCutoff(dedupedLive, cutoffIso);
+        const canUseTidal = Boolean(src === 'unified' && isOwner && tidalEstimates);
 
         let title = 'Actividad Histórica';
         let dataPoints = [];
@@ -900,13 +1230,19 @@
                     liveMs += durMs > 0 ? durMs : DEFAULT_FALLBACK_MS;
                 }
                 h += liveMs / 3600000;
-                if (src === 'unified' && (yr === '2025' || yr === '2026') && typeof overrideDeltaFn === 'function') {
+                if (canUseTidal) {
+                    const yrTidal = computeTidalTotals(tidalEstimates, { year: yr });
+                    p += yrTidal.streams;
+                    h += yrTidal.hours;
+                } else if (src === 'unified' && (yr === '2025' || yr === '2026') && typeof overrideDeltaFn === 'function') {
                     const deltaP = Number(overrideDeltaFn(yr) || 0);
                     p = Math.max(0, p + deltaP);
+                    h = Math.max(0, h + deltaP * DEFAULT_STREAM_HOURS);
                 }
                 return {
                     label: yr,
                     fullLabel: yr,
+                    streams: p,
                     plays: p,
                     hours: h,
                     minutes: Math.round(h * 60),
@@ -918,6 +1254,7 @@
             const targetY = r.replace('year-', '');
             title = `Año ${targetY}`;
             const yData = src === 'live' ? {} : (db?.yearlyTops?.[targetY]?.months || {});
+            let tidalMonthAllocated = 0;
             dataPoints = MESES_CORTO.map((mn, idx) => {
                 const mNum = idx + 1;
                 let p = yData[String(mNum)]?.plays || 0;
@@ -927,32 +1264,43 @@
                     const d = new Date(ms);
                     return String(d.getFullYear()) === String(targetY) && (d.getMonth() + 1) === mNum;
                 }).length;
+                if (canUseTidal) {
+                    const ym = `${targetY}-${pad2(mNum)}`;
+                    const mTidal = computeTidalTotals(tidalEstimates, { ym }).streams;
+                    p += mTidal;
+                    tidalMonthAllocated += mTidal;
+                }
                 return {
                     label: mn,
                     fullLabel: `${mn} ${targetY}`,
+                    streams: p,
                     plays: p,
                     isActive: String(targetY) === String(curYear) && mNum === curMonth,
                     filterKey: `month-${targetY}-${mNum}`
                 };
             });
 
-            if (src === 'unified' && (targetY === '2025' || targetY === '2026') && typeof overrideDeltaFn === 'function') {
-                const ovrDelta = Number(overrideDeltaFn(targetY) || 0);
-                if (ovrDelta !== 0) {
-                    const activePts = dataPoints.filter(pt => pt.plays > 0);
-                    const sumActive = activePts.reduce((acc, pt) => acc + pt.plays, 0);
-                    if (sumActive > 0) {
-                        let distributed = 0;
-                        activePts.forEach((pt, i) => {
-                            if (i === activePts.length - 1) {
-                                pt.plays = Math.max(0, pt.plays + (ovrDelta - distributed));
-                            } else {
-                                const share = Math.round((pt.plays / sumActive) * ovrDelta);
-                                pt.plays = Math.max(0, pt.plays + share);
-                                distributed += share;
-                            }
-                        });
-                    }
+            // Distribute any unallocated year-level Tidal / override streams proportionally across active months
+            let unallocatedDelta = 0;
+            if (canUseTidal) {
+                const yrTidalTotal = computeTidalTotals(tidalEstimates, { year: targetY }).streams;
+                unallocatedDelta = yrTidalTotal - tidalMonthAllocated;
+            } else if (src === 'unified' && (targetY === '2025' || targetY === '2026') && typeof overrideDeltaFn === 'function') {
+                unallocatedDelta = Number(overrideDeltaFn(targetY) || 0);
+            }
+            if (unallocatedDelta !== 0) {
+                const activePts = dataPoints.filter(pt => pt.plays > 0);
+                const sumActive = activePts.reduce((acc, pt) => acc + pt.plays, 0);
+                if (sumActive > 0) {
+                    let distributed = 0;
+                    activePts.forEach((pt, i) => {
+                        const add = (i === activePts.length - 1)
+                            ? (unallocatedDelta - distributed)
+                            : Math.round((pt.plays / sumActive) * unallocatedDelta);
+                        pt.plays = Math.max(0, pt.plays + add);
+                        pt.streams = pt.plays;
+                        distributed += add;
+                    });
                 }
             }
         } else if (r === 'current-month' || r.startsWith('month-') || r === 'last-month') {
@@ -1006,6 +1354,7 @@
                 return {
                     label: `Día ${dayNum}`,
                     fullLabel: `${dayNum} ${MESES_LARGO[targetM - 1]}`,
+                    streams: p,
                     plays: p,
                     isActive: targetY === curYear && targetM === curMonth && dayNum === now.getDate()
                 };
@@ -1026,6 +1375,7 @@
             dataPoints = dNames.map((name, idx) => ({
                 label: name,
                 fullLabel: name,
+                streams: weekMap[idx],
                 plays: weekMap[idx],
                 isActive: idx === todayIdx
             }));
@@ -1042,9 +1392,13 @@
                     const dtDate = new Date(ms);
                     return dtDate.getFullYear() === y && (dtDate.getMonth() + 1) === m;
                 }).length;
+                if (canUseTidal) {
+                    p += computeTidalTotals(tidalEstimates, { ym: `${y}-${pad2(m)}` }).streams;
+                }
                 dataPoints.push({
                     label: `${MESES_CORTO[m - 1]} '${String(y).slice(2)}`,
                     fullLabel: `${MESES_LARGO[m - 1]} ${y}`,
+                    streams: p,
                     plays: p,
                     isActive: y === curYear && m === curMonth,
                     filterKey: `month-${y}-${m}`
@@ -1053,29 +1407,67 @@
         } else if (r === 'era-spotify') {
             title = 'Era Spotify (2019 - 2025)';
             const years = ['2019', '2020', '2021', '2022', '2023', '2024', '2025'];
-            dataPoints = years.map(yr => ({
-                label: yr,
-                fullLabel: yr,
-                plays: db?.yearlyTops?.[yr]?.plays || 0,
-                isActive: false,
-                filterKey: `year-${yr}`
-            }));
-        } else if (r === 'era-tidal' || r === 'era-live') {
+            dataPoints = years.map(yr => {
+                const p = db?.yearlyTops?.[yr]?.plays || 0;
+                return {
+                    label: yr,
+                    fullLabel: yr,
+                    streams: p,
+                    plays: p,
+                    isActive: false,
+                    filterKey: `year-${yr}`
+                };
+            });
+        } else if (r === 'era-tidal') {
+            title = 'Era Tidal (2025 - 2026)';
+            const tidalMonths = tidalEstimates?.months || {};
+            const monthKeys = Object.keys(tidalMonths).sort();
+            if (monthKeys.length > 0) {
+                dataPoints = monthKeys.map(ym => {
+                    const [yStr, mStr] = ym.split('-');
+                    const mIdx = Math.max(0, parseInt(mStr, 10) - 1);
+                    const p = Number(tidalMonths[ym]?.total || 0);
+                    return {
+                        label: `${MESES_CORTO[mIdx] || mStr} '${String(yStr).slice(2)}`,
+                        fullLabel: `${MESES_LARGO[mIdx] || mStr} ${yStr}`,
+                        streams: p,
+                        plays: p,
+                        isActive: false,
+                        filterKey: `month-${yStr}-${parseInt(mStr, 10)}`
+                    };
+                });
+            } else {
+                const years = ['2025', '2026'];
+                dataPoints = years.map(yr => {
+                    const p = computeTidalTotals(tidalEstimates, { year: yr }).streams;
+                    return {
+                        label: yr,
+                        fullLabel: yr,
+                        streams: p,
+                        plays: p,
+                        isActive: yr === String(curYear),
+                        filterKey: `year-${yr}`
+                    };
+                });
+            }
+        } else if (r === 'era-live') {
             const years = getAvailableYears(db, scopedLive, now)
                 .filter(yr => Number(yr) >= 2025)
                 .reverse();
-            title = r === 'era-tidal' ? 'Era Tidal (2025 - 2026)' : `Nueva Era Streaming (2025 - ${years[years.length - 1] || curYear})`;
+            title = `Nueva Era Streaming (2025 - ${years[years.length - 1] || curYear})`;
             dataPoints = years.map(yr => {
                 let p = src === 'live' ? 0 : (db?.yearlyTops?.[yr]?.plays || 0);
-                if (r === 'era-live') {
-                    p += scopedLive.filter(dt => {
-                        const ms = extractTimestampMs(dt);
-                        return ms > 0 && String(new Date(ms).getFullYear()) === yr;
-                    }).length;
+                p += scopedLive.filter(dt => {
+                    const ms = extractTimestampMs(dt);
+                    return ms > 0 && String(new Date(ms).getFullYear()) === yr;
+                }).length;
+                if (canUseTidal) {
+                    p += computeTidalTotals(tidalEstimates, { year: yr }).streams;
                 }
                 return {
                     label: yr,
                     fullLabel: yr,
+                    streams: p,
                     plays: p,
                     isActive: yr === String(curYear),
                     filterKey: `year-${yr}`
@@ -1083,8 +1475,8 @@
             });
         }
 
-        const totalPlays = dataPoints.reduce((sum, pt) => sum + (pt.plays || 0), 0);
-        return { title, totalPlays, dataPoints };
+        const totalStreams = dataPoints.reduce((sum, pt) => sum + (pt.streams ?? pt.plays ?? 0), 0);
+        return { title, totalStreams, totalPlays: totalStreams, dataPoints };
     }
 
     function parseCsvRowsText(text) {
@@ -1388,16 +1780,28 @@
     return {
         MESES_LARGO,
         MESES_CORTO,
+        DEFAULT_FALLBACK_MS,
+        DEFAULT_STREAM_HOURS,
+        TIDAL_ERA_START,
+        TIDAL_ERA_END,
         normalizeTextKey,
         normalizeAlnumKey,
+        normalizeStreamCount,
+        getTidalTrackStreams,
+        getTidalArtistStreams,
+        deduplicateTidalTracks,
+        computeTidalTotals,
+        mergeTidalWithOverrides,
         extractTrackName,
         extractArtistName,
         extractAlbumName,
         extractImageUrl,
         extractTimestampMs,
         computeDedupWindowSec,
+        dedupeStreamEvents: dedupeListenEvents,
         dedupeListenEvents,
         getDbCutoffIso,
+        filterLiveStreamsAfterCutoff: filterLiveTracksAfterCutoff,
         filterLiveTracksAfterCutoff,
         normalizeSource,
         normalizeRangeKey,
@@ -1409,6 +1813,7 @@
         diffDaysInclusive,
         computePeriodDays,
         getStaticRangeData,
+        aggregateLiveStreams: aggregateLiveTracks,
         aggregateLiveTracks,
         computeRangeStats,
         buildChartSeries,

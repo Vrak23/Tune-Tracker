@@ -162,13 +162,20 @@ function mergeListensIntoUnified(db, rawListens) {
     const latestIso = chrono[chrono.length - 1].played_at;
     db.summary = db.summary || {};
     db.summary.validStreams = (db.summary.validStreams || 0) + chrono.length;
+    db.summary.totalStreams = db.summary.validStreams;
     db.summary.totalHours = (parseFloat(db.summary.totalHours || 0) + (totalMsAdded / 3600000)).toFixed(1);
     db.summary.totalArtists = Object.keys(db.artistsLookup || {}).length;
     db.summary.totalAlbums = Object.keys(db.albumsLookup || {}).length;
     db.summary.totalTracks = Object.keys(db.tracksLookup || {}).length;
     db.summary.lastStream = latestIso;
 
-    // Prepend newest listens to db.recent
+    if (db.yearlyTops?.overall) {
+        db.yearlyTops.overall.plays = db.summary.validStreams;
+        db.yearlyTops.overall.streams = db.summary.validStreams;
+        db.yearlyTops.overall.hours = String(db.summary.totalHours);
+    }
+
+    // Prepend newest streams to db.recent
     const recentNew = deduped.slice(0, 200).map(r => ({
         name: r.name,
         artist: r.artist?.name || '',
@@ -195,9 +202,11 @@ function buildFastHomeSnapshot(db) {
             ...outYears,
             overall: {
                 plays: db.yearlyTops?.overall?.plays,
+                streams: db.yearlyTops?.overall?.streams ?? db.yearlyTops?.overall?.plays,
                 hours: db.yearlyTops?.overall?.hours,
-                tracks: (db.yearlyTops?.overall?.tracks || []).slice(0, 30),
-                artists: (db.yearlyTops?.overall?.artists || []).slice(0, 30)
+                tracks: (db.yearlyTops?.overall?.tracks || []).slice(0, 50),
+                artists: (db.yearlyTops?.overall?.artists || []).slice(0, 50),
+                albums: (db.yearlyTops?.overall?.albums || []).slice(0, 50)
             }
         }
     };
@@ -278,4 +287,8 @@ if (require.main === module) {
     });
 }
 
-module.exports = { mergeListensIntoUnified, buildFastHomeSnapshot };
+module.exports = {
+    mergeStreamsIntoUnified: mergeListensIntoUnified,
+    mergeListensIntoUnified,
+    buildFastHomeSnapshot
+};

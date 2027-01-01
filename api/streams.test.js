@@ -111,18 +111,43 @@ test('computeStreamsForTracks handles history_months, listens, crossing cutoff, 
         listensInRange: listens
     });
     assert.deepEqual(crossed, [
-        { id: 't1', plays: 10, source: 'history_months' },
-        { id: 't2', plays: 1, source: 'listens' },
-        { id: 't3', plays: 0, source: 'none' }
+        { id: 't1', streams: 10, plays: 10, source: 'history_months' },
+        { id: 't2', streams: 1, plays: 1, source: 'listens' },
+        { id: 't3', streams: 0, plays: 0, source: 'none' }
     ]);
 
-    // Fallback Era Tidal prioriza tidal_override sobre history_year
-    const tidal = computeStreamsForTracks({
+    // Rango anual completo que cruza 2026-10-16 y llega hasta Dic 2026:
+    // jun-sep (5) + max(histOctNov=5, liveOctNov=2) + liveDec (3) = 13 sin doble conteo
+    const fullYearCrossed = computeStreamsForTracks({
+        tracks: [{ id: 't1', title: 'New Rules', artist: 'Dua Lipa', uri: 'spotify:track:2ekn2ttSfGqwhhate0LSR0' }],
+        rangeStart: '2026-01-01',
+        rangeEnd: '2026-12-20',
+        unifiedHistory: mockHistory,
+        listensInRange: [
+            { spotify_track_id: '2ekn2ttSfGqwhhate0LSR0', track_name: 'New Rules', artist_name: 'Dua Lipa', played_at: '2026-10-20T12:00:00Z' },
+            { spotify_track_id: '2ekn2ttSfGqwhhate0LSR0', track_name: 'New Rules', artist_name: 'Dua Lipa', played_at: '2026-11-05T12:00:00Z' },
+            { spotify_track_id: '2ekn2ttSfGqwhhate0LSR0', track_name: 'New Rules', artist_name: 'Dua Lipa', played_at: '2026-12-02T10:00:00Z' },
+            { spotify_track_id: '2ekn2ttSfGqwhhate0LSR0', track_name: 'New Rules', artist_name: 'Dua Lipa', played_at: '2026-12-02T10:00:25Z' }, // duplicado <60s
+            { spotify_track_id: '2ekn2ttSfGqwhhate0LSR0', track_name: 'New Rules', artist_name: 'Dua Lipa', played_at: '2026-12-05T10:00:00Z' },
+            { spotify_track_id: '2ekn2ttSfGqwhhate0LSR0', track_name: 'New Rules', artist_name: 'Dua Lipa', played_at: '2026-12-10T10:00:00Z' }
+        ]
+    });
+    assert.deepEqual(fullYearCrossed, [
+        { id: 't1', streams: 13, plays: 13, source: 'history+listens' }
+    ]);
+
+    // Fallback Era Tidal prioriza tidal_override sobre tidal_estimates y history_year
+    const tidalOverride = computeStreamsForTracks({
         tracks: [{ id: 'tidal', title: 'Tidal Song', artist: 'Artist A', uri: 'spotify:track:tidal1' }],
         rangeStart: '2025-08-16',
         rangeEnd: '2025-12-31',
         unifiedHistory: mockHistory,
         listensInRange: [],
+        tidalEstimates: {
+            tracks: {
+                'tidalsong:::artista': { name: 'Tidal Song', artist: 'Artist A', plays: 12, years: { '2025': 12 } }
+            }
+        },
         streamOverridesTracks: {
             'tidal song:::artist a': {
                 name: 'Tidal Song',
@@ -131,7 +156,23 @@ test('computeStreamsForTracks handles history_months, listens, crossing cutoff, 
             }
         }
     });
-    assert.deepEqual(tidal, [{ id: 'tidal', plays: 19, source: 'tidal_override' }]);
+    assert.deepEqual(tidalOverride, [{ id: 'tidal', streams: 19, plays: 19, source: 'tidal_override' }]);
+
+    // Fallback a tidal_estimates JSON cuando no hay override manual
+    const tidalJson = computeStreamsForTracks({
+        tracks: [{ id: 'tidal', title: 'Tidal Song', artist: 'Artist A', uri: 'spotify:track:tidal1' }],
+        rangeStart: '2025-08-16',
+        rangeEnd: '2025-12-31',
+        unifiedHistory: mockHistory,
+        listensInRange: [],
+        tidalEstimates: {
+            tracks: {
+                'tidalsong:::artista': { name: 'Tidal Song', artist: 'Artist A', streams: 12, plays: 12, years: { '2025': 12 } }
+            }
+        },
+        streamOverridesTracks: {}
+    });
+    assert.deepEqual(tidalJson, [{ id: 'tidal', streams: 12, plays: 12, source: 'tidal_override' }]);
 });
 
 test('POST /api/v1/molva/streams enforces optional API key, validates input, and returns computed streams', async () => {
@@ -212,10 +253,12 @@ test('POST /api/v1/molva/streams enforces optional API key, validates input, and
         assert.equal(okRes.body.ok, true);
         assert.equal(okRes.body.success, true);
         assert.deepEqual(okRes.body.results, [
-            { id: 'fuel-1', plays: 2, source: 'listens' }
+            { id: 'fuel-1', streams: 2, plays: 2, source: 'listens' }
         ]);
         assert.equal(okRes.body.meta.served_by, 'tune-tracker-api');
         assert.equal(okRes.body.meta.listens_rows_checked, 2);
+        assert.equal(okRes.body.meta.streams_rows_checked, 2);
+        assert.equal(okRes.body.meta.tidal_loaded, true);
 
         // 4. Rango derivado automáticamente por ciclo + unified_history real
         const autoRangeRes = await postJson('/api/v1/molva/streams', {
@@ -230,6 +273,7 @@ test('POST /api/v1/molva/streams enforces optional API key, validates input, and
         assert.equal(autoRangeRes.body.range_start, '2019-11-21');
         assert.equal(autoRangeRes.body.range_end, '2020-05-20');
         assert.equal(autoRangeRes.body.results[0].id, 'nr');
+        assert.equal(autoRangeRes.body.results[0].streams, 7);
         assert.equal(autoRangeRes.body.results[0].plays, 7);
         assert.equal(autoRangeRes.body.results[0].source, 'history_months');
         assert.equal(autoRangeRes.body.meta.history_loaded, true);

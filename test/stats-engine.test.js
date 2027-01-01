@@ -253,6 +253,172 @@ test('StatsEngine computeRangeStats computes periodDays and avgPerDay across ran
     assert.ok(Math.abs(liveRes.avgPerDay - 0.4) < 0.0001);
 });
 
+test('StatsEngine integrates Tidal + custom overrides coherently across KPIs, rankings, and charts (including Trivium)', () => {
+    const db = {
+        summary: {
+            totalStreams: 100,
+            totalHours: '5.8',
+            uniqueArtists: 2,
+            uniqueAlbums: 2,
+            firstStream: '2025-01-01T00:00:00Z',
+            lastStream: '2026-10-16T00:39:28Z'
+        },
+        yearlyTops: {
+            overall: {
+                plays: 100,
+                hours: '5.8',
+                tracks: [{ name: 'Existing Song', artist: 'Artist A', album: 'Album A', plays: 60 }],
+                artists: [{ name: 'Artist A', plays: 60 }, { name: 'Artist B', plays: 40 }],
+                albums: [{ name: 'Album A', artist: 'Artist A', plays: 60 }, { name: 'Album B', artist: 'Artist B', plays: 40 }]
+            },
+            '2025': {
+                plays: 40,
+                hours: '2.3',
+                tracks: [{ name: 'Existing Song', artist: 'Artist A', album: 'Album A', plays: 40 }],
+                artists: [{ name: 'Artist A', plays: 40 }],
+                albums: [{ name: 'Album A', artist: 'Artist A', plays: 40 }],
+                months: { '10': { plays: 40, hours: '2.3', tracks: [{ name: 'Existing Song', artist: 'Artist A', plays: 40 }], artists: [{ name: 'Artist A', plays: 40 }], albums: [] } }
+            },
+            '2026': {
+                plays: 60,
+                hours: '3.5',
+                tracks: [{ name: 'Existing Song', artist: 'Artist A', album: 'Album A', plays: 20 }],
+                artists: [{ name: 'Artist A', plays: 20 }, { name: 'Artist B', plays: 40 }],
+                albums: [{ name: 'Album A', artist: 'Artist A', plays: 20 }, { name: 'Album B', artist: 'Artist B', plays: 40 }],
+                months: { '1': { plays: 60, hours: '3.5', tracks: [], artists: [], albums: [] } }
+            }
+        },
+        artistsLookup: { artista: { name: 'Artist A', plays: 60 }, artistb: { name: 'Artist B', plays: 40 } },
+        albumsLookup: { 'albuma:::artista': { name: 'Album A', artist: 'Artist A', plays: 60 }, 'albumb:::artistb': { name: 'Album B', artist: 'Artist B', plays: 40 } }
+    };
+
+    const rawTidal = {
+        period: 'Ago 2025 - Jul 2026',
+        months: { '2025-10': { total: 10 }, '2026-01': { total: 20 } },
+        tracks: {
+            'tidalhit:::artista': {
+                name: 'Tidal Hit',
+                artist: 'Artist A',
+                album: 'Tidal Album',
+                plays: 10,
+                years: { '2025': 4, '2026': 6 },
+                months: { '2025-10': 4, '2026-01': 6 }
+            }
+        },
+        artists: {
+            'Artist A': { plays: 10, years: { '2025': 4, '2026': 6 } }
+        }
+    };
+
+    const overrides = {
+        tracks: {
+            'burymewithmyscreams:::trivium': {
+                name: 'Bury Me With My Screams',
+                artist: 'Trivium',
+                plays: 25,
+                years: { '2025': 10, '2026': 15 },
+                months: { '2025-10': 10, '2026-01': 15 }
+            }
+        },
+        artists: {
+            Trivium: { name: 'Trivium', plays: 25, years: { '2025': 10, '2026': 15 } }
+        }
+    };
+
+    const mergedTidal = StatsEngine.mergeTidalWithOverrides(rawTidal, overrides);
+    assert.equal(StatsEngine.getTidalTrackStreams(mergedTidal, 'Bury Me With My Screams', 'Trivium'), 25);
+    assert.equal(StatsEngine.getTidalArtistStreams(mergedTidal, 'Trivium', { year: '2026' }), 15);
+
+    const liveTracks = [
+        { name: 'Existing Song', artist: { '#text': 'Artist A' }, album: { '#text': 'Album A' }, date: { uts: String(Math.floor(Date.parse('2026-12-05T12:00:00Z') / 1000)) } },
+        { name: 'Brand New', artist: { '#text': 'Artist C' }, album: { '#text': 'Album C' }, date: { uts: String(Math.floor(Date.parse('2026-12-06T12:00:00Z') / 1000)) } }
+    ];
+
+    const overall = StatsEngine.computeRangeStats({
+        db,
+        liveTracks,
+        source: 'unified',
+        range: 'overall',
+        tidalEstimates: mergedTidal,
+        isOwner: true,
+        now: new Date('2026-12-20T00:00:00Z')
+    });
+
+    // 100 base + 2 live + 35 Tidal/overrides = 137
+    assert.equal(overall.streams, 137);
+    assert.equal(overall.plays, 137);
+    // Artist A already in static lookup; Artist C (live) + Trivium (Tidal override) are new -> 2 + 2 = 4
+    assert.equal(overall.uniqueArtists, 4);
+    // Trivium track inserted into ranking even though absent from static tracks
+    const triviumTrack = overall.tracks.find(t => t.name === 'Bury Me With My Screams');
+    assert.ok(triviumTrack);
+    assert.equal(triviumTrack.streams, 25);
+
+    // Chart series matches overall KPIs (100 + 2 + 35 = 137)
+    const chart = StatsEngine.buildChartSeries({
+        db,
+        liveTracks,
+        source: 'unified',
+        range: 'overall',
+        tidalEstimates: mergedTidal,
+        isOwner: true,
+        now: new Date('2026-12-20T00:00:00Z')
+    });
+    assert.equal(chart.totalStreams, 137);
+
+    // era-spotify excludes Tidal completely
+    const spotifyEra = StatsEngine.computeRangeStats({
+        db,
+        liveTracks,
+        source: 'unified',
+        range: 'era-spotify',
+        tidalEstimates: mergedTidal,
+        isOwner: true,
+        now: new Date('2026-12-20T00:00:00Z')
+    });
+    assert.equal(spotifyEra.tracks.some(t => t.name === 'Bury Me With My Screams'), false);
+
+    // era-tidal uses real monthly summary from tidal_estimates (10 + 20 = 30) instead of hardcoded 16200
+    const tidalEra = StatsEngine.computeRangeStats({
+        db,
+        liveTracks: [],
+        source: 'unified',
+        range: 'era-tidal',
+        tidalEstimates: mergedTidal,
+        isOwner: true,
+        now: new Date('2026-12-20T00:00:00Z')
+    });
+    assert.equal(tidalEra.streams, 30);
+});
+
+test('Base JSON datasets (unified_history, fast_home, tidal_estimates) satisfy stream integrity invariants', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const dataDir = path.join(__dirname, '..', 'public', 'data');
+
+    const unified = JSON.parse(fs.readFileSync(path.join(dataDir, 'unified_history.json'), 'utf8'));
+    const fastHome = JSON.parse(fs.readFileSync(path.join(dataDir, 'fast_home.json'), 'utf8'));
+    const tidal = JSON.parse(fs.readFileSync(path.join(dataDir, 'tidal_estimates.json'), 'utf8'));
+
+    const yearKeys = Object.keys(unified.yearlyTops).filter(k => /^\d{4}$/.test(k));
+    const sumYears = yearKeys.reduce((acc, y) => acc + (unified.yearlyTops[y].plays || 0), 0);
+    const sumTracksLookup = Object.values(unified.tracksLookup).reduce((acc, t) => acc + (t.plays || 0), 0);
+    const sum2026Months = Object.values(unified.yearlyTops['2026'].months).reduce((acc, m) => acc + (m.plays || 0), 0);
+
+    assert.equal(unified.summary.totalStreams, unified.yearlyTops.overall.plays);
+    assert.equal(unified.yearlyTops.overall.streams, unified.yearlyTops.overall.plays);
+    assert.equal(sumYears, unified.summary.totalStreams);
+    assert.equal(sumTracksLookup, unified.summary.totalStreams);
+    assert.equal(sum2026Months, unified.yearlyTops['2026'].plays);
+    assert.equal(fastHome.summary.totalStreams, unified.summary.totalStreams);
+    assert.equal(fastHome.yearlyTops.overall.plays, unified.yearlyTops.overall.plays);
+
+    // Zero duplicate normalized tracks in tidal_estimates.json
+    const tidalTracks = Object.values(tidal.tracks || {});
+    const dedupedTidalTracks = StatsEngine.deduplicateTidalTracks(tidal);
+    assert.equal(tidalTracks.length, dedupedTidalTracks.length);
+});
+
 
 
 

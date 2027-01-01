@@ -7,7 +7,8 @@ const {
     getDefaultRangeForPlaylist,
     computeStreamsForTracks,
     loadUnifiedHistory,
-    fetchListensInRange,
+    loadTidalEstimates,
+    fetchStreamsInRange,
     isValidYmd
 } = require('./streams');
 
@@ -763,8 +764,8 @@ app.all('/api/spotify-sync', async (req, res) => {
     }
 });
 
-// Registrar scrobble en vivo cuando una canción termina o se skipea tras >=30s
-app.post('/api/spotify-scrobble', async (req, res) => {
+// Registrar stream en vivo cuando una canción termina o se skipea tras >=30s
+async function handleSpotifyStreamRecord(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'no-store');
     try {
@@ -779,7 +780,9 @@ app.post('/api/spotify-scrobble', async (req, res) => {
             track_start_ms = null
         } = req.body || {};
 
-        if (!track_name || !artist_name) {
+        const cleanTrackName = String(track_name || '').trim();
+        const cleanArtistName = String(artist_name || '').trim();
+        if (!cleanTrackName || !cleanArtistName) {
             return res.status(400).json({ ok: false, error: 'Falta track_name o artist_name' });
         }
 
@@ -789,11 +792,12 @@ app.post('/api/spotify-scrobble', async (req, res) => {
         let canonicalPlayedAt = new Date(clampedMs).toISOString();
 
         // Verificar primero si Spotify ya publicó este tema en recently-played para usar su timestamp canónico
-        const targetKey = normalizeListenKey(track_name, artist_name);
+        const targetKey = normalizeListenKey(cleanTrackName, cleanArtistName);
+        const safeDurationMs = Math.max(0, Math.round(Number(duration_ms) || 0));
         const startMs = Number(track_start_ms);
         const minMatchMs = Number.isFinite(startMs)
             ? startMs + 20000
-            : clampedMs - Math.max(90000, Number(duration_ms) || 0);
+            : clampedMs - Math.max(90000, safeDurationMs);
         const maxMatchMs = serverNowMs + 15000;
 
         try {
@@ -826,12 +830,12 @@ app.post('/api/spotify-scrobble', async (req, res) => {
         const row = {
             user_id: OWNER_USER_ID,
             played_at: canonicalPlayedAt,
-            track_name: String(track_name),
-            artist_name: String(artist_name),
-            album_name: album_name ? String(album_name) : null,
-            duration_ms: Number(duration_ms) || 0,
-            spotify_track_id: spotify_track_id ? String(spotify_track_id) : null,
-            image_url: image_url ? String(image_url) : null
+            track_name: cleanTrackName,
+            artist_name: cleanArtistName,
+            album_name: album_name ? String(album_name).trim() : null,
+            duration_ms: safeDurationMs,
+            spotify_track_id: spotify_track_id ? String(spotify_track_id).trim() : null,
+            image_url: image_url ? String(image_url).trim() : null
         };
 
         const { insertedRows } = await insertListensWithDedup([row], OWNER_USER_ID, 60000);
@@ -841,10 +845,13 @@ app.post('/api/spotify-scrobble', async (req, res) => {
             row: insertedRows[0] || row
         });
     } catch (err) {
-        console.error('Error en /api/spotify-scrobble:', err.message);
+        console.error('Error en /api/spotify-stream:', err.message);
         return res.status(500).json({ ok: false, error: err.message });
     }
-});
+}
+
+app.post('/api/spotify-stream', handleSpotifyStreamRecord);
+app.post('/api/spotify-scrobble', handleSpotifyStreamRecord);
 
 // Sonando ahora en vivo desde Spotify (para Dynamic Island)
 app.get('/api/spotify-now-playing', async (req, res) => {
@@ -989,7 +996,7 @@ app.delete('/api/auth/owner-session', (req, res) => {
     return res.status(204).end();
 });
 
-app.post('/api/import-listens', async (req, res) => {
+async function handleImportStreams(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     const session = readOwnerSession(req);
     if (!session || !session.isOwner) {
@@ -997,12 +1004,14 @@ app.post('/api/import-listens', async (req, res) => {
     }
 
     try {
-        const rawList = Array.isArray(req.body?.listens) ? req.body.listens : [];
+        const rawList = Array.isArray(req.body?.streams)
+            ? req.body.streams
+            : (Array.isArray(req.body?.listens) ? req.body.listens : []);
         if (rawList.length === 0) {
-            return res.status(400).json({ ok: false, error: 'No se recibieron reproducciones válidas.' });
+            return res.status(400).json({ ok: false, error: 'No se recibieron streams válidos.' });
         }
         if (rawList.length > 500) {
-            return res.status(400).json({ ok: false, error: 'Máximo 500 reproducciones por lote.' });
+            return res.status(400).json({ ok: false, error: 'Máximo 500 streams por lote.' });
         }
 
         const seenPlayedAt = new Set();
@@ -1041,10 +1050,13 @@ app.post('/api/import-listens', async (req, res) => {
             inserted: insertedRows.length
         });
     } catch (err) {
-        console.error('Error en /api/import-listens:', err.message);
+        console.error('Error en /api/streams/import:', err.message);
         return res.status(500).json({ ok: false, error: err.message });
     }
-});
+}
+
+app.post('/api/streams/import', handleImportStreams);
+app.post('/api/import-listens', handleImportStreams);
 
 // ============================================================================
 // CURADOR DE PLAYLISTS SEMESTRALES (Borradores por ciclo + Molva)
@@ -1332,13 +1344,15 @@ app.post('/api/v1/molva/streams', async (req, res) => {
         }
 
         const baseUrl = resolveAppBaseUrl(req);
-        const [historyBundle, listensInRange, profileRows] = await Promise.all([
+        const [historyBundle, tidalBundle, streamsInRange, profileRows] = await Promise.all([
             loadUnifiedHistory(baseUrl),
-            fetchListensInRange(supabaseCuratorFetch, rangeStart, rangeEnd, OWNER_USER_ID),
+            loadTidalEstimates(baseUrl),
+            fetchStreamsInRange(supabaseCuratorFetch, rangeStart, rangeEnd, OWNER_USER_ID),
             supabaseCuratorFetch('spotitracker_profile?id=eq.default&select=state&limit=1')
         ]);
 
         const unifiedHistory = historyBundle?.data || null;
+        const tidalEstimates = tidalBundle?.data || null;
         const streamOverridesTracks = Array.isArray(profileRows)
             ? (profileRows[0]?.state?.streamOverrides?.tracks || {})
             : {};
@@ -1348,8 +1362,9 @@ app.post('/api/v1/molva/streams', async (req, res) => {
             rangeStart,
             rangeEnd,
             unifiedHistory,
-            listensInRange,
+            streamsInRange,
             streamOverridesTracks,
+            tidalEstimates,
             allowYearFallback
         });
 
@@ -1360,12 +1375,16 @@ app.post('/api/v1/molva/streams', async (req, res) => {
             range_end: rangeEnd,
             results,
             meta: {
+                streams_start: LISTENS_START_YMD,
                 listens_start: LISTENS_START_YMD,
                 history_end: UNIFIED_HISTORY_END_YMD,
                 history_last_stream: unifiedHistory?.summary?.lastStream || null,
                 history_loaded: Boolean(unifiedHistory),
                 history_source: historyBundle?.source || null,
-                listens_rows_checked: listensInRange.length,
+                tidal_loaded: Boolean(tidalEstimates),
+                tidal_source: tidalBundle?.source || null,
+                streams_rows_checked: streamsInRange.length,
+                listens_rows_checked: streamsInRange.length,
                 served_by: 'tune-tracker-api'
             }
         });
@@ -1379,14 +1398,21 @@ app.post('/api/v1/molva/streams', async (req, res) => {
     }
 });
 
-app.locals.scrobbleHelpers = {
+const streamHelpers = {
+    normalizeStreamKey: normalizeListenKey,
     normalizeListenKey,
     computeEffectivePairWindowMs,
+    filterNonDuplicateStreams: filterNonDuplicateListens,
     filterNonDuplicateListens,
+    cleanupConcurrentDuplicateStreams: cleanupConcurrentDuplicateListens,
     cleanupConcurrentDuplicateListens,
+    insertStreamsWithDedup: insertListensWithDedup,
     insertListensWithDedup,
     syncSpotifyRecentlyPlayed,
     verifyPasswordHashPBKDF2
 };
+
+app.locals.streamHelpers = streamHelpers;
+app.locals.scrobbleHelpers = streamHelpers;
 
 module.exports = app;

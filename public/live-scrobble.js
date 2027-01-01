@@ -253,6 +253,7 @@
 
         return {
             nextState,
+            streamToRecord: scrobbleToRecord,
             scrobbleToRecord,
             finishedUtsChanged,
             shouldSync,
@@ -268,6 +269,7 @@
         createInitialPlaybackState,
         findMatchingRecentItem,
         estimatePreviousPlayback,
+        evaluateLiveStreamPoll: evaluateLivePlaybackPoll,
         evaluateLivePlaybackPoll
     };
 }));
