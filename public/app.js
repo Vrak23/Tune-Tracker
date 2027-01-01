@@ -3228,8 +3228,14 @@ function renderCatalogActivityChart(periodRange, db) {
     const getMetric = pt => (isOverallLevel ? (Number(pt.minutes) || 0) : (Number(pt.plays) || 0));
     const maxMetric = Math.max(1, ...dataPoints.map(getMetric));
     const totalMinutes = isOverallLevel ? dataPoints.reduce((acc, pt) => acc + (Number(pt.minutes) || 0), 0) : 0;
+    const formatCompactMinutes = (val) => {
+        const n = Math.round(Number(val) || 0);
+        if (n >= 1000000) return `${(n / 1000000).toFixed(1)}m`;
+        if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+        return String(n);
+    };
     const badgeIcon = isOverallLevel ? 'fa-regular fa-clock' : 'fa-solid fa-headphones';
-    const badgeText = isOverallLevel ? `${totalMinutes.toLocaleString('es-ES')} min` : formatNumber(totalPlays);
+    const badgeText = isOverallLevel ? `${formatCompactMinutes(totalMinutes)} min` : formatNumber(totalPlays);
 
     container.classList.remove('d-none');
     container.innerHTML = `
@@ -3251,7 +3257,7 @@ function renderCatalogActivityChart(periodRange, db) {
                         ? `${pt.fullLabel}: ${metric.toLocaleString('es-ES')} min (${formatNumber(pt.plays)} streams)`
                         : `${pt.fullLabel}: ${formatNumber(pt.plays)} streams`;
                     const rowValue = isOverallLevel
-                        ? `${metric.toLocaleString('es-ES')} min`
+                        ? formatCompactMinutes(metric)
                         : formatNumber(pt.plays);
                     return `
                         <div class="lastfm-h-bar-row" ${clickAttr} title="${rowTitle}">
