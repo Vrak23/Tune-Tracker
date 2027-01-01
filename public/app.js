@@ -3217,17 +3217,7 @@ function renderCatalogActivityChart(periodRange, db) {
     const isOverallLevel = (periodRange || 'overall') === 'overall';
     const isDayLevel = dataPoints.some(pt => pt.label && pt.label.startsWith('Día '));
     const listMaxHeight = isDayLevel ? '195px' : '280px';
-    const getMetric = pt => (isOverallLevel ? (Number(pt.minutes) || 0) : (Number(pt.streams ?? pt.plays) || 0));
-    const maxMetric = Math.max(1, ...dataPoints.map(getMetric));
-    const totalMinutes = isOverallLevel ? dataPoints.reduce((acc, pt) => acc + (Number(pt.minutes) || 0), 0) : 0;
-    const formatCompactMinutes = (val) => {
-        const n = Math.round(Number(val) || 0);
-        if (n >= 1000000) return `${(n / 1000000).toFixed(1)}m`;
-        if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-        return String(n);
-    };
-    const badgeIcon = isOverallLevel ? 'fa-regular fa-clock' : 'fa-solid fa-headphones';
-    const badgeText = isOverallLevel ? `${formatCompactMinutes(totalMinutes)} min` : formatNumber(totalPlays);
+    const maxStreams = Math.max(1, ...dataPoints.map(pt => Number(pt.streams ?? pt.plays) || 0));
 
     container.classList.remove('d-none');
     container.innerHTML = `
@@ -3237,28 +3227,21 @@ function renderCatalogActivityChart(periodRange, db) {
                     <i class="fa-solid fa-chart-simple text-danger me-1"></i>${periodTitle}
                 </span>
                 <span class="badge rounded-pill bg-dark border border-white border-opacity-15 text-white flex-shrink-0" style="font-size: 0.68rem;">
-                    <i class="${badgeIcon} text-danger me-1"></i>${badgeText}
+                    <i class="fa-solid fa-headphones text-danger me-1"></i>${formatNumber(totalPlays)}
                 </span>
             </div>
             <div class="lastfm-h-bars-list ${isDayLevel ? 'is-days-scroll' : ''}" style="max-height: ${listMaxHeight}; overflow-y: auto; padding-right: 4px;">
                 ${dataPoints.map(pt => {
-                    const metric = getMetric(pt);
-                    const pct = Math.min(100, Math.max(metric > 0 ? 3 : 0, Math.round((metric / maxMetric) * 100)));
-                    const clickAttr = pt.filterKey ? `onclick="selectLastFmDatePreset('${pt.filterKey}')" style="cursor: pointer;"` : '';
                     const ptStreams = Number(pt.streams ?? pt.plays) || 0;
-                    const rowTitle = isOverallLevel
-                        ? `${pt.fullLabel}: ${metric.toLocaleString('es-ES')} min (${formatNumber(ptStreams)} streams)`
-                        : `${pt.fullLabel}: ${formatNumber(ptStreams)} streams`;
-                    const rowValue = isOverallLevel
-                        ? formatCompactMinutes(metric)
-                        : formatNumber(ptStreams);
+                    const pct = Math.min(100, Math.max(ptStreams > 0 ? 3 : 0, Math.round((ptStreams / maxStreams) * 100)));
+                    const clickAttr = pt.filterKey ? `onclick="selectLastFmDatePreset('${pt.filterKey}')" style="cursor: pointer;"` : '';
                     return `
-                        <div class="lastfm-h-bar-row" ${clickAttr} title="${rowTitle}">
+                        <div class="lastfm-h-bar-row" ${clickAttr} title="${pt.fullLabel}: ${formatNumber(ptStreams)} streams">
                             <span class="lastfm-h-bar-label ${pt.isActive ? 'is-active' : ''}">${pt.label}</span>
                             <div class="lastfm-h-bar-track">
                                 <div class="lastfm-h-bar-fill ${pt.isActive ? 'is-active' : ''}" style="width: ${pct}%;"></div>
                             </div>
-                            <span class="lastfm-h-bar-value">${rowValue}</span>
+                            <span class="lastfm-h-bar-value">${formatNumber(ptStreams)}</span>
                         </div>
                     `;
                 }).join('')}
