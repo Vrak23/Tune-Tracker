@@ -903,7 +903,6 @@
                 if (src === 'unified' && (yr === '2025' || yr === '2026') && typeof overrideDeltaFn === 'function') {
                     const deltaP = Number(overrideDeltaFn(yr) || 0);
                     p = Math.max(0, p + deltaP);
-                    h = Math.max(0, h + (deltaP * DEFAULT_FALLBACK_MS) / 3600000);
                 }
                 return {
                     label: yr,
