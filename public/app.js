@@ -3222,9 +3222,14 @@ function renderCatalogActivityChart(periodRange, db) {
     const periodTitle = built.title;
     const dataPoints = built.dataPoints || [];
     const totalPlays = built.totalPlays || 0;
+    const isOverallLevel = (periodRange || 'overall') === 'overall';
     const isDayLevel = dataPoints.some(pt => pt.label && pt.label.startsWith('Día '));
     const listMaxHeight = isDayLevel ? '195px' : '280px';
-    const maxPlays = Math.max(1, ...dataPoints.map(pt => pt.plays));
+    const getMetric = pt => (isOverallLevel ? (Number(pt.minutes) || 0) : (Number(pt.plays) || 0));
+    const maxMetric = Math.max(1, ...dataPoints.map(getMetric));
+    const totalMinutes = isOverallLevel ? dataPoints.reduce((acc, pt) => acc + (Number(pt.minutes) || 0), 0) : 0;
+    const badgeIcon = isOverallLevel ? 'fa-regular fa-clock' : 'fa-solid fa-headphones';
+    const badgeText = isOverallLevel ? `${totalMinutes.toLocaleString('es-ES')} min` : formatNumber(totalPlays);
 
     container.classList.remove('d-none');
     container.innerHTML = `
@@ -3234,20 +3239,27 @@ function renderCatalogActivityChart(periodRange, db) {
                     <i class="fa-solid fa-chart-simple text-danger me-1"></i>${periodTitle}
                 </span>
                 <span class="badge rounded-pill bg-dark border border-white border-opacity-15 text-white flex-shrink-0" style="font-size: 0.68rem;">
-                    <i class="fa-solid fa-headphones text-danger me-1"></i>${formatNumber(totalPlays)}
+                    <i class="${badgeIcon} text-danger me-1"></i>${badgeText}
                 </span>
             </div>
             <div class="lastfm-h-bars-list ${isDayLevel ? 'is-days-scroll' : ''}" style="max-height: ${listMaxHeight}; overflow-y: auto; padding-right: 4px;">
                 ${dataPoints.map(pt => {
-                    const pct = Math.min(100, Math.max(pt.plays > 0 ? 3 : 0, Math.round((pt.plays / maxPlays) * 100)));
+                    const metric = getMetric(pt);
+                    const pct = Math.min(100, Math.max(metric > 0 ? 3 : 0, Math.round((metric / maxMetric) * 100)));
                     const clickAttr = pt.filterKey ? `onclick="selectLastFmDatePreset('${pt.filterKey}')" style="cursor: pointer;"` : '';
+                    const rowTitle = isOverallLevel
+                        ? `${pt.fullLabel}: ${metric.toLocaleString('es-ES')} min (${formatNumber(pt.plays)} streams)`
+                        : `${pt.fullLabel}: ${formatNumber(pt.plays)} streams`;
+                    const rowValue = isOverallLevel
+                        ? `${metric.toLocaleString('es-ES')} min`
+                        : formatNumber(pt.plays);
                     return `
-                        <div class="lastfm-h-bar-row" ${clickAttr} title="${pt.fullLabel}: ${formatNumber(pt.plays)} streams">
+                        <div class="lastfm-h-bar-row" ${clickAttr} title="${rowTitle}">
                             <span class="lastfm-h-bar-label ${pt.isActive ? 'is-active' : ''}">${pt.label}</span>
                             <div class="lastfm-h-bar-track">
                                 <div class="lastfm-h-bar-fill ${pt.isActive ? 'is-active' : ''}" style="width: ${pct}%;"></div>
                             </div>
-                            <span class="lastfm-h-bar-value">${formatNumber(pt.plays)}</span>
+                            <span class="lastfm-h-bar-value">${rowValue}</span>
                         </div>
                     `;
                 }).join('')}

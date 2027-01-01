@@ -888,17 +888,29 @@
 
             dataPoints = years.map(yr => {
                 let p = src === 'live' ? 0 : (db?.yearlyTops?.[yr]?.plays || 0);
-                p += scopedLive.filter(dt => {
+                let h = src === 'live' ? 0 : (Number(db?.yearlyTops?.[yr]?.hours) || 0);
+                const liveInYear = scopedLive.filter(dt => {
                     const ms = extractTimestampMs(dt);
                     return ms > 0 && String(new Date(ms).getFullYear()) === yr;
-                }).length;
+                });
+                p += liveInYear.length;
+                let liveMs = 0;
+                for (const dt of liveInYear) {
+                    const durMs = Number(dt.duration_ms || 0);
+                    liveMs += durMs > 0 ? durMs : DEFAULT_FALLBACK_MS;
+                }
+                h += liveMs / 3600000;
                 if (src === 'unified' && (yr === '2025' || yr === '2026') && typeof overrideDeltaFn === 'function') {
-                    p = Math.max(0, p + Number(overrideDeltaFn(yr) || 0));
+                    const deltaP = Number(overrideDeltaFn(yr) || 0);
+                    p = Math.max(0, p + deltaP);
+                    h = Math.max(0, h + (deltaP * DEFAULT_FALLBACK_MS) / 3600000);
                 }
                 return {
                     label: yr,
                     fullLabel: yr,
                     plays: p,
+                    hours: h,
+                    minutes: Math.round(h * 60),
                     isActive: yr === String(curYear),
                     filterKey: `year-${yr}`
                 };
