@@ -3298,7 +3298,7 @@ function updateStatStrip() {
             const safeDays = Math.max(1, Math.round(periodDays || 1));
             const avgNum = Number.isFinite(Number(avgPerDay)) ? Number(avgPerDay) : (playsExact > 0 ? playsExact / safeDays : 0);
             const formattedAvg = avgNum > 0
-                ? avgNum.toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+                ? avgNum.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
                 : '0';
             stripDailyAvg.textContent = formattedAvg;
             const avgTooltip = `Promedio de ${formattedAvg} streams por día (${playsExact.toLocaleString('es-ES')} streams en ${safeDays.toLocaleString('es-ES')} ${safeDays === 1 ? 'día' : 'días'}${periodDesc ? ' · ' + periodDesc : ''})`;
